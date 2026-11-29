@@ -30,7 +30,7 @@
         <mj-column>
           <mj-text font-size="12px" letter-spacing="1px" color="#1a7d45" padding="0 0 10px" text-transform="uppercase">SODMUN V · {DATA_VARIABLE:committee}</mj-text>
           <mj-text font-family="Georgia, 'Times New Roman', serif" font-size="30px" line-height="1.15" color="#0b0d0c" padding="0 0 14px">Your access code</mj-text>
-          <mj-text>You’re registered for SODMUN V as the delegate of <strong>{DATA_VARIABLE:delegation}</strong> in {DATA_VARIABLE:committee}. Use this code with your email to sign in to the conference portal, where you’ll find committee chat, announcements, POIs and the schedule.</mj-text>
+          <mj-text>You’re registered for SODMUN V as <strong>{DATA_VARIABLE:delegation}</strong>. Use this code with your email to sign in to the conference portal, where you’ll find committee chat, announcements, POIs and the schedule.</mj-text>
 
           <mj-text align="center" padding="8px 0 6px">
             <span class="code" style="display:inline-block; font-size:28px; font-weight:600; color:#0b0d0c; background:#f1f3f0; border-radius:12px; padding:16px 22px;">{DATA_VARIABLE:accessCode}</span>

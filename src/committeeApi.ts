@@ -238,6 +238,26 @@ export async function resetAccessCode(userId: string): Promise<{ code: string; e
   return data;
 }
 
+/** Any access-codes action (people, update_person, reset, issue). Throws with the server's message. */
+export async function accessCodesAction<T = any>(action: string, payload: Record<string, unknown> = {}): Promise<T> {
+  const res = await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/access-codes`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: await authHeader(), apikey: import.meta.env.VITE_SUPABASE_ANON_KEY },
+    body: JSON.stringify({ action, ...payload }),
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Request failed');
+  return data as T;
+}
+
+/** Sends the existing Loops password-reset email (forgot-password function). Always resolves. */
+export async function sendResetEmail(email: string) {
+  await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/forgot-password`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ email: email.trim().toLowerCase() }),
+  });
+}
+
 export async function callSoddy(messages: any[]) {
   const res = await fetch(SODDY_URL, {
     method: 'POST',

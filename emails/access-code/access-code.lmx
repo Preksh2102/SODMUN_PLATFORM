@@ -1,0 +1,13 @@
+<Style backgroundColor="#f5f6f4" bodyColor="#ffffff" borderColor="#e3e6e2" borderWidth="1" borderRadius="16" bodyXPadding="32" bodyYPadding="32" bodyFontCategory="sans-serif" textBaseColor="#353b37" textBaseFontSize="15" textBaseLineHeight="160" textLinkColor="#157a40" heading1Color="#0b0d0c" heading1FontSize="30" heading1LineHeight="115" buttonBodyColor="#1d9450" buttonTextColor="#ffffff" buttonBorderRadius="999" buttonBodyXPadding="28" buttonBodyYPadding="14" dividerColor="#e3e6e2" />
+<Paragraph fontSize="20" paddingBottom="4"><Text textColor="#0b0d0c">SODMUN</Text></Paragraph>
+<Paragraph fontSize="12" paddingBottom="0"><Text textColor="#1a7d45">SODMUN V · {data.committee}</Text></Paragraph>
+<H1>Your access code</H1>
+<Paragraph>You’re registered for SODMUN V as <Strong>{data.delegation}</Strong>. Use this code with your email to sign in to the conference portal, where you’ll find committee chat, announcements, POIs and the schedule.</Paragraph>
+<Paragraph align="center" fontSize="28" blockColor="#f1f3f0" blockBorderRadius="12" paddingTop="16" paddingBottom="16"><Strong>{data.accessCode}</Strong></Paragraph>
+<Paragraph align="center" fontSize="12"><Text textColor="#69716c">Not case sensitive. The dash is optional.</Text></Paragraph>
+<Button href="{data.signInLink}" align="center" fontSize="15">Sign in to the portal</Button>
+<Paragraph fontSize="13"><Text textColor="#69716c">The button signs you in on this device. On another device, go to </Text><Link href="https://app.sodmun.com/login">app.sodmun.com</Link><Text textColor="#69716c"> and enter your email and the code above.</Text></Paragraph>
+<Paragraph fontSize="13"><Text textColor="#69716c">Keep this code to yourself: anyone with it can sign in as you. If you lose it, ask your chair for a new one or email </Text><Link href="mailto:sg.sodmun@gmail.com">sg.sodmun@gmail.com</Link><Text textColor="#69716c">.</Text></Paragraph>
+<Divider />
+<Paragraph fontSize="13" paddingBottom="0"><Strong>11–13 December 2026</Strong></Paragraph>
+<Paragraph fontSize="13"><Text textColor="#69716c">Ambassador International Academy, Mankhool, Dubai</Text></Paragraph>

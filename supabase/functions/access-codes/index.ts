@@ -4,9 +4,15 @@
 // alphabet without look-alikes, stored normalized (uppercase, no dash) and shown
 // as XXXXX-XXXXX. Keep the alphabet in sync with src/accessCode.ts.
 //
-// POST { action: "reset", user_id }
-//   Chairs: delegates in their own committee. Admins: anyone except other admins.
-//   → { code, email }            (show it to the delegate; the old code stops working)
+// POST { action: "reset", user_id, send?: boolean }
+//   Chairs: delegates in their own committee. Admins: anyone (the secretariat runs access).
+//   → { code, email, emailed }   (send: true emails it through Loops; the old code stops working)
+//
+// POST { action: "people" }                                   — admins
+//   → { people: [{ id, email, role, committee, delegation, onboarded, soddy_uses, last_sign_in_at }] }
+//
+// POST { action: "update_person", user_id, role?, committee?, delegation? }   — admins
+//   → { person }
 //
 // POST { action: "issue", people: [{ email, delegation, committee, role? }], send?: boolean }
 //   Admins only, up to 100 per call. Creates missing accounts, gives everyone a
@@ -47,7 +53,11 @@ function newCode(): string {
 const pretty = (c: string) => `${c.slice(0, 5)}-${c.slice(5)}`;
 const link = (email: string, c: string) => `${SITE_URL}/login#email=${encodeURIComponent(email)}&code=${c}`;
 
-async function emailCode(p: { email: string; delegation?: string; committee?: string }, code: string): Promise<string | null> {
+// How the email describes the person: "the delegate of Germany", "a chair", "a member of the Secretariat".
+const describe = (role?: string, delegation?: string | null) =>
+  delegation ? `the delegate of ${delegation}` : role === "Admin" ? "a member of the Secretariat" : role && role !== "Delegate" ? `a ${role.toLowerCase()}` : "a delegate";
+
+async function emailCode(p: { email: string; delegation?: string | null; committee?: string; role?: string }, code: string): Promise<string | null> {
   const key = Deno.env.get("LOOPS_API_KEY");
   const id = Deno.env.get("LOOPS_TRANSACTIONAL_ID");
   if (!key || !id) return "Loops is not configured (LOOPS_API_KEY / LOOPS_TRANSACTIONAL_ID)";
@@ -60,7 +70,7 @@ async function emailCode(p: { email: string; delegation?: string; committee?: st
       dataVariables: {
         accessCode: pretty(code),
         signInLink: link(p.email, code),
-        delegation: p.delegation ?? "",
+        delegation: describe(p.role, p.delegation),
         committee: p.committee ?? "",
       },
     }),
@@ -91,15 +101,55 @@ Deno.serve(async (req) => {
   if (body.action === "reset") {
     const { data: target } = await admin.from("users").select("id, email, role, committee").eq("id", body.user_id).single();
     if (!target) return json({ error: "That person wasn't found." }, 404);
-    const allowed = isAdmin
-      ? target.role !== "Admin"
-      : target.role === "Delegate" && target.committee === me.committee;
+    const allowed = isAdmin || (target.role === "Delegate" && target.committee === me.committee);
     if (!allowed) return json({ error: "You can only reset codes for delegates in your committee." }, 403);
 
     const code = newCode();
     const { error } = await admin.auth.admin.updateUserById(target.id, { password: code });
     if (error) return json({ error: "Couldn't reset that code. Try again." }, 500);
-    return json({ code: pretty(code), email: target.email });
+    let emailed = false, sendError: string | null = null;
+    if (body.send) {
+      const { data: t } = await admin.from("users").select("delegation, committee").eq("id", target.id).single();
+      sendError = await emailCode({ email: target.email, delegation: t?.delegation, committee: t?.committee ?? "", role: target.role }, code);
+      emailed = !sendError;
+    }
+    return json({ code: pretty(code), email: target.email, emailed, ...(sendError ? { error: sendError } : {}) });
+  }
+
+  // ── Admin: everyone, with last sign-in ─────────────────────────────────
+  if (body.action === "people") {
+    if (!isAdmin) return json({ error: "Admins only." }, 403);
+    const { data: rows, error } = await admin.from("users")
+      .select("id, email, role, committee, delegation, onboarded, soddy_uses").order("committee").order("delegation");
+    if (error) return json({ error: "Couldn't load people." }, 500);
+    const lastSeen = new Map<string, string | null>();
+    for (let page = 1; page <= 20; page++) {
+      const { data } = await admin.auth.admin.listUsers({ page, perPage: 1000 });
+      const users = data?.users ?? [];
+      users.forEach((u) => lastSeen.set(u.id, u.last_sign_in_at ?? null));
+      if (users.length < 1000) break;
+    }
+    return json({ people: (rows ?? []).map((r) => ({ ...r, last_sign_in_at: lastSeen.get(r.id) ?? null })) });
+  }
+
+  // ── Admin: change role / committee / delegation ────────────────────────
+  if (body.action === "update_person") {
+    if (!isAdmin) return json({ error: "Admins only." }, 403);
+    const patch: Record<string, string | null> = {};
+    for (const k of ["role", "committee", "delegation"] as const) {
+      if (typeof body[k] === "string") {
+        const v = body[k].trim();
+        if (v.length > 80) return json({ error: `${k} is too long.` }, 400);
+        patch[k] = v || (k === "delegation" ? null : v);
+      }
+    }
+    if (patch.role === "" || patch.committee === "") return json({ error: "Role and committee can't be empty." }, 400);
+    if (!Object.keys(patch).length) return json({ error: "Nothing to change." }, 400);
+    if (body.user_id === me.id && patch.role && patch.role !== "Admin") return json({ error: "You can't remove your own admin role." }, 400);
+    const { data: person, error } = await admin.from("users").update(patch).eq("id", body.user_id)
+      .select("id, email, role, committee, delegation, onboarded, soddy_uses").single();
+    if (error || !person) return json({ error: "Couldn't update that person." }, 500);
+    return json({ person });
   }
 
   // ── Issue codes in bulk (admins) ───────────────────────────────────────
