@@ -128,7 +128,7 @@ export default function ResolutionUploads() {
 
           <label className="poi-field">
             <span>Title</span>
-            <input className="dark-input" value={title} maxLength={200} placeholder="e.g. Resolution on vaccine equity" onChange={e => setTitle(e.target.value)} />
+            <input className="dark-input" value={title} maxLength={200} placeholder="e.g. Draft resolution 1.1" onChange={e => setTitle(e.target.value)} />
           </label>
           <button className="primary-btn ru-submit" disabled={!file || !title.trim() || busy} onClick={upload}>
             {busy ? 'Uploading…' : 'Upload resolution'}
