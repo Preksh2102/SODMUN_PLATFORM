@@ -250,12 +250,27 @@ export async function accessCodesAction<T = any>(action: string, payload: Record
   return data as T;
 }
 
-/** Sends the existing Loops password-reset email (forgot-password function). Always resolves. */
-export async function sendResetEmail(email: string) {
-  await fetch(`${import.meta.env.VITE_SUPABASE_URL}/functions/v1/forgot-password`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ email: email.trim().toLowerCase() }),
+const RECOVERY_URL = `${import.meta.env.VITE_SUPABASE_URL}/functions/v1/code-recovery`;
+
+/** Emails a one-time "make a new access code" link. Always resolves; never reveals whether the email exists. */
+export async function requestNewCode(email: string) {
+  await fetch(RECOVERY_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', apikey: import.meta.env.VITE_SUPABASE_ANON_KEY },
+    body: JSON.stringify({ action: 'request', email: email.trim().toLowerCase() }),
+  }).catch(() => {});
+}
+
+/** After the link signs someone in: swap their code for a fresh one. */
+export async function redeemNewCode(): Promise<{ code: string; email: string; role: string | null; onboarded: boolean }> {
+  const res = await fetch(RECOVERY_URL, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', Authorization: await authHeader(), apikey: import.meta.env.VITE_SUPABASE_ANON_KEY },
+    body: JSON.stringify({ action: 'redeem' }),
   });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Couldn’t make a new code.');
+  return data;
 }
 
 export async function callSoddy(messages: any[]) {

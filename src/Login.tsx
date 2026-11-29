@@ -7,18 +7,7 @@ import React, { useState, useEffect, useRef } from 'react';
 import { supabase } from './api';
 import { useAuth } from './AuthContext';
 import AuthLayout from './auth-pages/AuthLayout';
-import { formatCode, normalizeCode } from './accessCode';
-
-// Ask the browser to save the email + code (Chrome shows its "Save password?" prompt).
-// Works for the one-tap link too, where nobody submits the form. Never blocks sign-in.
-async function offerToSave(email: string, code: string) {
-  try {
-    const PC = (window as any).PasswordCredential;
-    if (!PC || !navigator.credentials?.store) return;
-    const cred = new PC({ id: email, password: code, name: email });
-    await Promise.race([navigator.credentials.store(cred), new Promise(r => setTimeout(r, 1500))]);
-  } catch { /* unsupported or declined */ }
-}
+import { formatCode, normalizeCode, offerToSave } from './accessCode';
 
 export default function Login() {
   const { user } = useAuth();
@@ -143,7 +132,7 @@ export default function Login() {
         </form>
 
         <p style={styles.forgot}>
-          Lost your code? Ask your chair for a new one, or email <a href="mailto:sg.sodmun@gmail.com" style={styles.link}>sg.sodmun@gmail.com</a>.
+          Lost your code? <a href="/forgot" style={styles.link}>Get a new one by email</a>.
         </p>
     </AuthLayout>
   );

@@ -1,4 +1,4 @@
-// Admin.tsx — admin-only tools: people & roles, access codes, invites, reset emails.
+// Admin.tsx — admin-only tools: people & roles, access codes, invites, new-code links.
 // Everything privileged goes through the access-codes edge function, which
 // checks the caller is an Admin; this page only hides itself from others.
 
@@ -6,7 +6,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { supabase } from './api';
 import { useAuth } from './AuthContext';
-import { accessCodesAction, sendResetEmail } from './committeeApi';
+import { accessCodesAction, requestNewCode } from './committeeApi';
 
 type Person = {
   id: string; email: string; role: string; committee: string; delegation: string | null;
@@ -79,7 +79,7 @@ export default function Admin() {
         <div>
           <p className="page-head__eyebrow">Secretariat · Admin</p>
           <h1 className="page-head__title">Admin</h1>
-          <p className="page-head__sub">People and roles, access codes, invites and reset emails.</p>
+          <p className="page-head__sub">People and roles, access codes, invites and new-code links.</p>
         </div>
       </header>
 
@@ -145,9 +145,9 @@ function People({ meId, flash }: { meId?: string; flash: (t: string, e?: boolean
   };
 
   const resetLink = async (p: Person) => {
-    if (!window.confirm(`Send a password-reset email to ${p.email}?`)) return;
-    await sendResetEmail(p.email);
-    flash(`Reset email sent to ${p.email}.`);
+    if (!window.confirm(`Email ${p.email} a link to make their own new access code? Their current code keeps working until they open it.`)) return;
+    await requestNewCode(p.email);
+    flash(`New-code link sent to ${p.email}.`);
   };
 
   return (
@@ -185,7 +185,7 @@ function People({ meId, flash }: { meId?: string; flash: (t: string, e?: boolean
               <span className="ad-actions">
                 <button className="ad-btn ad-btn--primary" disabled={busy === p.id} onClick={() => newCode(p, true)} title="Generate a new code and email it">Email code</button>
                 <button className="ad-btn" disabled={busy === p.id} onClick={() => newCode(p, false)} title="Generate a new code and show it here">Show code</button>
-                <button className="ad-btn" onClick={() => resetLink(p)} title="Send the password-reset email">Reset link</button>
+                <button className="ad-btn" onClick={() => resetLink(p)} title="Email them a one-time link to make a new code">Send link</button>
                 <button className="ad-btn" onClick={() => setEditing(p)}>Edit</button>
               </span>
             </li>
@@ -415,9 +415,9 @@ function Tools({ flash }: { flash: (t: string, e?: boolean) => void }) {
   return (
     <div className="ad-tools">
       <section className="ad-card ad-tool">
-        <h3>Send a password-reset email</h3>
-        <p>For anyone who prefers a password to a code. Uses the RESET TEMPLATE email in Loops.</p>
-        <form onSubmit={async e => { e.preventDefault(); if (!email.trim()) return; await sendResetEmail(email); flash(`Reset email sent to ${email.trim()} (if that account exists).`); setEmail(''); }}>
+        <h3>Send a new-code link</h3>
+        <p>Emails a one-time link. Opening it gives them a fresh access code and signs them in. Same as “Lost your code?” on the sign-in page; one email per person every 2 minutes.</p>
+        <form onSubmit={async e => { e.preventDefault(); if (!email.trim()) return; await requestNewCode(email); flash(`Link sent to ${email.trim()} (if that account exists).`); setEmail(''); }}>
           <input className="dark-input" type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="name@example.com" aria-label="Email" />
           <button className="primary-btn" disabled={!email.trim()}>Send</button>
         </form>

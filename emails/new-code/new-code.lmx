@@ -1,0 +1,9 @@
+<Style backgroundColor="#eef0ec" bodyColor="#ffffff" borderColor="#dfe3dd" borderWidth="1" borderRadius="20" bodyXPadding="36" bodyYPadding="36" bodyFontCategory="sans-serif" textBaseColor="#3a403c" textBaseFontSize="15" textBaseLineHeight="165" textLinkColor="#157a40" heading1Color="#0b0d0c" heading1FontSize="32" heading1LineHeight="112" buttonBodyColor="#0b0d0c" buttonTextColor="#ffffff" buttonBorderRadius="999" buttonBodyXPadding="30" buttonBodyYPadding="15" dividerColor="#e6e9e4" />
+<Paragraph fontSize="12" paddingBottom="18"><Strong><Text textColor="#0b0d0c">SODMUN</Text></Strong><Text textColor="#9aa29d">  ·  Conference portal</Text></Paragraph>
+<H1>Get a new access code</H1>
+<Paragraph>Someone asked for a new access code for <Strong>{data.email}</Strong>. Tap the button and we’ll make you a fresh code and sign you straight in.</Paragraph>
+<Button href="{data.resetLink}" align="left" fontSize="15">Make my new code</Button>
+<Paragraph fontSize="13" blockColor="#f4f6f2" blockBorderRadius="12" paddingTop="14" paddingBottom="14"><Strong><Text textColor="#0b0d0c">Good to know</Text></Strong><Text textColor="#69716c"> · The link works once and expires in an hour. Your current code keeps working until you open it.</Text></Paragraph>
+<Paragraph fontSize="13"><Text textColor="#69716c">Didn’t ask for this? Ignore this email and nothing changes. Questions: </Text><Link href="mailto:sg.sodmun@gmail.com">sg.sodmun@gmail.com</Link></Paragraph>
+<Divider />
+<Paragraph fontSize="12" paddingBottom="0"><Text textColor="#9aa29d">SODMUN V · 11–13 December 2026 · Ambassador International Academy, Mankhool, Dubai</Text></Paragraph>

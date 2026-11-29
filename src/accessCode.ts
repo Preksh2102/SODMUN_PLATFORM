@@ -19,3 +19,14 @@ export const formatCode = (input: string) => {
 /** One-tap sign-in link. The fragment never reaches a server or its logs. */
 export const signInLink = (origin: string, email: string, code: string) =>
   `${origin}/login#email=${encodeURIComponent(email)}&code=${normalizeCode(code)}`;
+
+// Ask the browser to save the email + code (Chrome shows its "Save password?" prompt).
+// Works for the one-tap link too, where nobody submits the form. Never blocks sign-in.
+export async function offerToSave(email: string, code: string) {
+  try {
+    const PC = (window as any).PasswordCredential;
+    if (!PC || !navigator.credentials?.store) return;
+    const cred = new PC({ id: email, password: code, name: email });
+    await Promise.race([navigator.credentials.store(cred), new Promise(r => setTimeout(r, 1500))]);
+  } catch { /* unsupported or declined */ }
+}
