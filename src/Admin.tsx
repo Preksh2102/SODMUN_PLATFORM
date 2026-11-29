@@ -411,7 +411,7 @@ function Tools() {
         <h3>Shortcuts</h3>
         <ul className="ad-links">
           <li><Link to="/announcements">Post an announcement or poll</Link></li>
-          <li><Link to="/pois">POIs in your committee</Link></li>
+          <li><Link to="/pois">E-POI chits in your committee</Link></li>
           <li><Link to="/resolutions">Resolutions in your committee</Link></li>
           <li><a href="https://app.loops.so/transactional" target="_blank" rel="noopener">Loops emails</a></li>
           <li><a href="https://supabase.com/dashboard/project/afnzefqlcldvjemnjnni" target="_blank" rel="noopener">Supabase project</a></li>

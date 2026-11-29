@@ -1,7 +1,8 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase } from './api';
 import { useAuth } from './AuthContext';
-import { subscribeToMessagePoll, triggerImmediatePoll } from './committeeApi';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { subscribeToMessagePoll, triggerImmediatePoll, chatOnScreen, getPeople, personFromCache, primePeople, primeBlocNames, markSeen, useNotificationsOn, ANNOUNCEMENTS_ROOM, type LiveMessage } from './live';
 
 const IconGlobe   = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>;
 const IconLock    = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>;
@@ -17,32 +18,6 @@ const IconCheck   = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="
 const IconClock   = () => <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 14"/></svg>;
 const IconGroupAdd = () => <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M15 21v-1.5A3.5 3.5 0 0 0 11.5 16h-5A3.5 3.5 0 0 0 3 19.5V21"/><circle cx="9" cy="8.5" r="3.5"/><line x1="19" y1="8" x2="19" y2="14"/><line x1="16" y1="11" x2="22" y2="11"/></svg>;
 const IconClose   = () => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>;
-
-// ── Notification sound ─────────────────────────────────────────────────────
-let audioCtxRef: AudioContext | null = null;
-let userInteracted = false;
-document.addEventListener('click', () => { userInteracted = true; }, { once: true });
-document.addEventListener('keydown', () => { userInteracted = true; }, { once: true });
-
-function playNotifSound(isDM: boolean) {
-  if (!userInteracted) return;
-  try {
-    if (!audioCtxRef) audioCtxRef = new AudioContext();
-    const ctx = audioCtxRef;
-    if (ctx.state === 'suspended') ctx.resume();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.type = 'sine';
-    osc.frequency.setValueAtTime(isDM ? 880 : 660, ctx.currentTime);
-    osc.frequency.exponentialRampToValueAtTime(isDM ? 1100 : 800, ctx.currentTime + 0.08);
-    gain.gain.setValueAtTime(0.18, ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + 0.22);
-    osc.start(ctx.currentTime);
-    osc.stop(ctx.currentTime + 0.25);
-  } catch {}
-}
 
 // ── Time formatting ────────────────────────────────────────────────────────
 function toUTC(ts: string | Date): Date {
@@ -89,6 +64,55 @@ function listTime(ts?: string) {
 }
 const senderName = (u: any) => u?.role === 'Delegate' ? (u?.delegation || 'Delegate') : (u ? `${u.role}${u.delegation ? ' · ' + u.delegation : ''}` : 'Unknown');
 const GROUP_GAP_MS = 5 * 60 * 1000;
+const PAGE_SIZE = 150;   // newest messages loaded when a chat opens
+
+const Avatar = ({ kind, name, size = 44 }: { kind: string; name: string; size?: number }) => (
+  <span className="wa-avatar" style={{ width: size, height: size }}>
+    {kind === 'global' ? <IconGlobe /> : kind === 'bloc' ? <IconLock /> : initials(name)}
+  </span>
+);
+
+// Memoised so typing in the composer doesn't redraw every bubble.
+const MessageList = React.memo(function MessageList({ messages, meId, group, onReply, onRetry }: {
+  messages: any[]; meId?: string; group: boolean; onReply: (m: any) => void; onRetry: (m: any) => void;
+}) {
+  const items: React.ReactNode[] = [];
+  messages.forEach((m, i) => {
+    const prev = messages[i - 1];
+    const ts = m.timestamp || m.created_at;
+    const newDay = !prev || !isSameDay(prev.timestamp || prev.created_at, ts);
+    if (newDay) items.push(<div key={`sep-${ts}-${i}`} className="wa-day"><span>{formatDateSeparator(ts)}</span></div>);
+    const isMe = m.sender_id === meId;
+    const continued = !newDay && prev && prev.sender_id === m.sender_id
+      && toUTC(ts).getTime() - toUTC(prev.timestamp || prev.created_at).getTime() < GROUP_GAP_MS;
+    const replied = m.reply_to_message;
+    const name = senderName(m.users);
+    const pending = m._sending || m._failed;
+    items.push(
+      <div key={m._key ?? m.id} className={`wa-row ${isMe ? 'me' : 'them'}${continued ? ' cont' : ''}`} onDoubleClick={() => !pending && onReply(m)}>
+        <div className={`wa-bubble${m._sending ? ' sending' : ''}${m._failed ? ' failed' : ''}`}>
+          {group && !isMe && !continued && <span className="wa-name" style={{ color: colorFor(name) }}>{name}</span>}
+          {replied && (
+            <div className="wa-quote">
+              <span style={{ color: colorFor(senderName(replied.users)) }}>{senderName(replied.users)}</span>
+              <p>{replied.content}</p>
+            </div>
+          )}
+          <span className="wa-text">{m.content}</span>
+          <span className="wa-meta">
+            {m._failed
+              ? <button className="wa-retry" onClick={() => onRetry(m)}>Not sent · Retry</button>
+              : <>{formatTime(ts)}{isMe && (m._sending ? <IconClock /> : <IconCheck />)}</>}
+          </span>
+        </div>
+        {!pending && (
+          <button className="wa-reply" onClick={() => onReply(m)} aria-label="Reply" title="Reply"><IconReply /></button>
+        )}
+      </div>
+    );
+  });
+  return <>{items}</>;
+});
 
 export default function Chat() {
   const { user: authUser } = useAuth();
@@ -98,7 +122,6 @@ export default function Chat() {
   const [committeeUsers, setCommitteeUsers] = useState<any[]>([]);
   const [messages, setMessages]             = useState<any[]>([]);
   const [input, setInput]                   = useState('');
-  const [isSending, setIsSending]           = useState(false);
   const [activeRoom, setActiveRoom]         = useState<string>('');
   const [activeRoomName, setActiveRoomName] = useState<string>('Global Committee');
   const [isDMModal, setIsDMModal]           = useState(false);
@@ -107,9 +130,8 @@ export default function Chat() {
   const [selectedUsers, setSelectedUsers]   = useState<string[]>([]);
   const [lockedRooms, setLockedRooms]       = useState<Set<string>>(new Set());
   const [unreadCounts, setUnreadCounts]     = useState<Map<string, number>>(new Map());
-  const [soundEnabled, setSoundEnabled]     = useState(() =>
-    localStorage.getItem('sodmun_notif_sound') !== 'false'
-  );
+  const [notifOn, setNotifOn]               = useNotificationsOn();
+  const [loadingRoom, setLoadingRoom]       = useState(false);
   const [mobileOpen, setMobileOpen]         = useState(false); // phone: conversation vs list
   const [search, setSearch]                 = useState('');
   const [lastByRoom, setLastByRoom]         = useState<Map<string, any>>(new Map());
@@ -125,21 +147,20 @@ export default function Chat() {
   const knownDMRooms    = useRef<Set<string>>(new Set());
   const profileRef      = useRef<any>(null);
   const committeeRef    = useRef<string>('');
-  const soundEnabledRef = useRef(true);
+  const roomCache       = useRef<Map<string, any[]>>(new Map());
+  const channelsRef     = useRef<{ blocs: any[]; dms: any[] }>({ blocs: [], dms: [] });   // instant switching back to a chat
+  const location        = useLocation();
+  const navigate        = useNavigate();
   const inputRef        = useRef<HTMLTextAreaElement>(null);
 
   const hasInitializedRef = useRef(false);
 
   useEffect(() => { activeRoomRef.current = activeRoom; }, [activeRoom]);
   useEffect(() => { profileRef.current = profile; if (profile?.committee) committeeRef.current = profile.committee; }, [profile]);
-  useEffect(() => { soundEnabledRef.current = soundEnabled; }, [soundEnabled]);
   useEffect(() => { if (authUser?.id) initializeChat(); }, [authUser?.id]);
-
-  const toggleSound = () => {
-    const next = !soundEnabled;
-    setSoundEnabled(next);
-    localStorage.setItem('sodmun_notif_sound', String(next));
-  };
+  useEffect(() => { channelsRef.current = channels; }, [channels]);
+  useEffect(() => chatOnScreen(), []);   // faster polling only while Chat is open
+  useEffect(() => { if (activeRoom) roomCache.current.set(activeRoom, messages); }, [messages, activeRoom]);
 
   const initializeChat = async () => {
     const { data: userData } = await supabase.from('users').select('*').eq('id', authUser?.id).single();
@@ -161,7 +182,7 @@ export default function Chat() {
   const refreshSidebar = async (userData: any = profile) => {
     if (!userData) return;
     const { data: peers } = await supabase.from('users').select('*').eq('committee', userData.committee);
-    if (peers) { setCommitteeUsers(peers); usersRef.current = peers; }
+    if (peers) { setCommitteeUsers(peers); usersRef.current = peers; primePeople(peers); }
     let myBlocs: any[] = [];
     if (userData.role !== 'Delegate') {
       const { data: allBlocs } = await supabase.from('blocs').select('*').eq('committee', userData.committee);
@@ -178,6 +199,8 @@ export default function Chat() {
       const peer = (peers || []).find((p: any) => p.id === otherId);
       return { roomId, name: peer ? (peer.delegation || peer.role) : 'Direct Signal' };
     });
+    primeBlocNames(myBlocs);
+    mappedDMs.forEach(d => knownDMRooms.current.add(d.roomId as string));
     setChannels({ blocs: myBlocs, dms: mappedDMs });
 
     // Latest message per conversation, for the chat list previews
@@ -194,100 +217,159 @@ export default function Chat() {
 
   useEffect(() => { if (activeRoom) fetchMessages(activeRoom); }, [activeRoom]);
 
+  // Newest PAGE_SIZE messages; ignores the answer if you've already switched chats.
   const fetchMessages = async (roomId: string) => {
+    if (!roomCache.current.has(roomId)) setLoadingRoom(true);
     try {
       const { data } = await supabase.from('messages').select('*, users(*), reply_to_message:reply_to(id, content, users(role, delegation, committee))')
-        .eq('recipient_group', roomId).order('timestamp', { ascending: true });
-      if (data) {
-        setMessages(data);
-        const last = data[data.length - 1];
-        if (last) setLastByRoom(prev => new Map(prev).set(roomId, last));
-      }
-      setUnreadCounts(prev => { const m = new Map(prev); m.delete(roomId); return m; });
-      if (nearBottomRef.current) scrollToBottom(); else setNewBelow(n => n + 1);
+        .eq('recipient_group', roomId).order('id', { ascending: false }).limit(PAGE_SIZE);
+      if (activeRoomRef.current !== roomId || !data) return;
+      const fresh = data.reverse();
+      fresh.forEach((m: any) => markSeen(m.id));
+      setMessages(prev => {
+        // keep anything still sending, or that arrived while this was loading
+        const ids = new Set(fresh.map((m: any) => m.id));
+        const extra = prev.filter(m => m.recipient_group === roomId && (m._temp || !ids.has(m.id)) && (m._temp || m.id > (fresh[fresh.length - 1]?.id ?? 0)));
+        return [...fresh, ...extra];
+      });
+      const last = fresh[fresh.length - 1];
+      if (last) setLastByRoom(prev => new Map(prev).set(roomId, last));
+      setUnreadCounts(prev => { if (!prev.has(roomId)) return prev; const m = new Map(prev); m.delete(roomId); return m; });
     } catch (e) { console.error(e); }
+    finally { if (activeRoomRef.current === roomId) setLoadingRoom(false); }
   };
 
-  const handlePollResults = useCallback((incoming: any[], lockedRoomsList: string[] | null) => {
+  const decorate = (m: LiveMessage, list: any[]) => {
+    const parent = m.reply_to ? list.find(x => x.id === m.reply_to) : null;
+    return {
+      ...m,
+      users: personFromCache(m.sender_id) || usersRef.current.find((u: any) => u.id === m.sender_id),
+      reply_to_message: parent ? { id: parent.id, content: parent.content, users: parent.users } : null,
+    };
+  };
+
+  const handlePollResults = useCallback(async (incoming: LiveMessage[], lockedRoomsList: string[] | null) => {
     if (lockedRoomsList !== null) {
-      setLockedRooms(new Set(lockedRoomsList));
-    }
-
-    if (incoming.length === 0) return;
-
-    const relevantToActiveRoom = incoming.some((m: any) => m.recipient_group === activeRoomRef.current);
-    if (relevantToActiveRoom && activeRoomRef.current) {
-      fetchMessages(activeRoomRef.current);
-    }
-
-    incoming.forEach((m: any) => {
-      const rg = m.recipient_group;
-      setLastByRoom(prev => {
-        const cur = prev.get(rg);
-        if (cur && cur.timestamp >= m.timestamp) return prev;
-        return new Map(prev).set(rg, { ...m, users: m.users || usersRef.current.find((u: any) => u.id === m.sender_id) });
+      setLockedRooms(prev => {
+        const next = new Set(lockedRoomsList);
+        return prev.size === next.size && [...next].every(r => prev.has(r)) ? prev : next;
       });
-      const own = m.sender_id === authUser?.id;
-      if (rg !== activeRoomRef.current && !own) {
-        setUnreadCounts(prev => { const map = new Map(prev); map.set(rg, (map.get(rg) || 0) + 1); return map; });
-        if (soundEnabledRef.current) playNotifSound(rg?.startsWith('dm_'));
+    }
+    const chat = incoming.filter(m => m.recipient_group !== ANNOUNCEMENTS_ROOM);
+    if (!chat.length) return;
+    await getPeople(chat.map(m => m.sender_id));
+    const me = authUser?.id;
+    const active = activeRoomRef.current;
+
+    // Active chat: append in place (or confirm our own pending bubble) — no refetch
+    const here = chat.filter(m => m.recipient_group === active);
+    if (here.length) {
+      let othersAdded = 0;
+      setMessages(prev => {
+        let next = prev;
+        const have = new Set(prev.map(m => m.id));
+        for (const m of here) {
+          if (have.has(m.id)) continue;
+          if (m.sender_id === me) {
+            const i = next.findIndex(x => x._temp && x.content === m.content);
+            if (i >= 0) { next = next.slice(); next[i] = { ...next[i], id: m.id, timestamp: m.timestamp, _temp: false, _sending: false, _failed: false }; continue; }
+          } else othersAdded++;
+          next = [...next, decorate(m, next)];
+        }
+        return next;
+      });
+      if (nearBottomRef.current && !document.hidden) scrollToBottom(); else if (othersAdded) setNewBelow(n => n + othersAdded);
+    }
+
+    setLastByRoom(prev => {
+      let next = prev;
+      for (const m of chat) {
+        const cur = next.get(m.recipient_group);
+        if (cur && (cur.id ?? 0) >= m.id) continue;
+        if (next === prev) next = new Map(prev);
+        next.set(m.recipient_group, { ...m, users: personFromCache(m.sender_id) });
       }
-      if (rg?.startsWith('dm_') && !knownDMRooms.current.has(rg)) {
-        knownDMRooms.current.add(rg);
-        refreshSidebar();
-      }
+      return next;
     });
+
+    const unread = chat.filter(m => m.sender_id !== me && (m.recipient_group !== active || document.hidden));
+    if (unread.length) setUnreadCounts(prev => {
+      const map = new Map(prev);
+      unread.forEach(m => map.set(m.recipient_group, (map.get(m.recipient_group) || 0) + 1));
+      return map;
+    });
+
+    if (chat.some(m => (m.recipient_group.startsWith('dm_') && !knownDMRooms.current.has(m.recipient_group)) ||
+      (m.recipient_group.startsWith('bloc_') && !channelsRef.current.blocs.some((b: any) => `bloc_${b.id}` === m.recipient_group)))) {
+      chat.forEach(m => m.recipient_group.startsWith('dm_') && knownDMRooms.current.add(m.recipient_group));
+      refreshSidebar(profileRef.current);
+    }
   }, [authUser?.id]);
 
   useEffect(() => {
     if (!authUser?.id) return;
-    const unsubscribe = subscribeToMessagePoll(handlePollResults);
-    return unsubscribe;
+    return subscribeToMessagePoll(handlePollResults);
   }, [authUser?.id, handlePollResults]);
 
-  const pollForMessages = useCallback(() => { triggerImmediatePoll(); }, []);
+  // When you come back to the tab, the chat you're on is read
+  useEffect(() => {
+    const onVis = () => { if (!document.hidden) setUnreadCounts(prev => { const r = activeRoomRef.current; if (!prev.has(r)) return prev; const m = new Map(prev); m.delete(r); return m; }); };
+    document.addEventListener('visibilitychange', onVis);
+    return () => document.removeEventListener('visibilitychange', onVis);
+  }, []);
 
-  const scrollToBottom = (smooth = true) => setTimeout(() => {
-    scrollRef.current?.scrollIntoView({ behavior: smooth ? 'smooth' : 'auto' });
+  const scrollToBottom = (smooth = true) => requestAnimationFrame(() => {
+    const el = listRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
     setNewBelow(0);
-  }, 60);
+  });
 
-  const sendMessage = async (e?: React.FormEvent) => {
-    e?.preventDefault();
-    if (!input.trim() || !activeRoom || isRoomLocked) return;
-    const content = input;
-    const replyToId = replyingTo?.id ?? null;
-    setInput('');
-    setReplyingTo(null);
-    setIsSending(true);
-    if (inputRef.current) inputRef.current.style.height = '';
-    setLastByRoom(prev => new Map(prev).set(activeRoom, { content, timestamp: new Date().toISOString(), sender_id: authUser?.id, users: profile }));
-
-    const tempId = `temp-${Date.now()}`;
+  // Optimistic: the bubble appears at once, ticks as soon as the server confirms.
+  const send = async (content: string, reply: any | null, room: string) => {
+    const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setMessages(prev => [...prev, {
-      id: tempId,
-      sender_id: authUser?.id,
-      content,
-      recipient_group: activeRoom,
-      timestamp: new Date().toISOString(),
-      users: profile,
-      reply_to: replyToId ? replyingTo : null,
-      reply_to_message: replyingTo ? { id: replyingTo.id, content: replyingTo.content, users: replyingTo.users } : null,
-      _sending: true,
+      id: tempId, _key: tempId, _temp: true, _sending: true,
+      sender_id: authUser?.id, content, recipient_group: room,
+      timestamp: new Date().toISOString(), users: profileRef.current,
+      reply_to: reply?.id ?? null,
+      reply_to_message: reply ? { id: reply.id, content: reply.content, users: reply.users } : null,
     }]);
+    setLastByRoom(prev => new Map(prev).set(room, { content, timestamp: new Date().toISOString(), sender_id: authUser?.id, users: profileRef.current }));
     nearBottomRef.current = true;
     scrollToBottom();
 
-    try {
-      await supabase.from('messages').insert([{ sender_id: authUser?.id, content, recipient_group: activeRoom, reply_to: replyToId }]);
-      await pollForMessages();
-    } finally {
-      setIsSending(false);
-      setTimeout(() => {
-        setMessages(prev => prev.map(m => m.id === tempId ? { ...m, _sending: false } : m));
-      }, 4000);
+    const { data, error } = await supabase.from('messages')
+      .insert([{ sender_id: authUser?.id, content, recipient_group: room, reply_to: reply?.id ?? null }])
+      .select('id, timestamp').single();
+    if (error || !data) {
+      setMessages(prev => prev.map(m => m.id === tempId ? { ...m, _sending: false, _failed: true } : m));
+      return;
     }
+    markSeen(data.id);
+    setMessages(prev => prev.some(m => m.id === data.id)
+      ? prev.filter(m => m.id !== tempId)
+      : prev.map(m => m.id === tempId ? { ...m, id: data.id, timestamp: data.timestamp, _temp: false, _sending: false } : m));
+    setLastByRoom(prev => new Map(prev).set(room, { id: data.id, content, timestamp: data.timestamp, sender_id: authUser?.id, users: profileRef.current }));
+    triggerImmediatePoll();
   };
+
+  const sendMessage = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!input.trim() || !activeRoom || isRoomLocked) return;
+    const content = input.trim();
+    const reply = replyingTo;
+    setInput('');
+    setReplyingTo(null);
+    if (inputRef.current) { inputRef.current.style.height = ''; inputRef.current.focus(); }
+    send(content, reply, activeRoom);
+  };
+
+  const sendRef = useRef(send);
+  sendRef.current = send;
+  const handleRetry = useCallback((m: any) => {
+    setMessages(prev => prev.filter(x => x.id !== m.id));
+    sendRef.current(m.content, m.reply_to_message, m.recipient_group);
+  }, []);
 
   const startDM = (peer: any) => {
     const roomId = `dm_${[authUser?.id, peer.id].sort().join('_')}`;
@@ -308,18 +390,31 @@ export default function Chat() {
 
   const switchRoom = (id: string, name: string) => {
     if (id === activeRoom) { setMobileOpen(true); scrollToBottom(false); return; } // already loaded
-    setActiveRoom(id); setActiveRoomName(name); setMessages([]);
+    activeRoomRef.current = id;
+    setActiveRoom(id); setActiveRoomName(name); setMessages(roomCache.current.get(id) || []);
     nearBottomRef.current = true; setShowJump(false); setNewBelow(0); setMobileOpen(true);
     setUnreadCounts(prev => { const m = new Map(prev); m.delete(id); return m; });
     setReplyingTo(null);
   };
 
-  const handleReply = (msg: any) => {
+  const handleReply = useCallback((msg: any) => {
     setReplyingTo(msg);
     setTimeout(() => inputRef.current?.focus(), 50);
-  };
+  }, []);
 
   const isRoomLocked = lockedRooms.has(activeRoom) && !isChair;
+
+  // Opened from a notification: /chat?room=…
+  useEffect(() => {
+    const room = new URLSearchParams(location.search).get('room');
+    if (!room || !profile) return;
+    const name = room === profile.committee ? 'Global Committee'
+      : channels.blocs.find((b: any) => `bloc_${b.id}` === room)?.name
+      ?? channels.dms.find((d: any) => d.roomId === room)?.name;
+    if (!name && channels.blocs.length + channels.dms.length === 0) return;   // sidebar not loaded yet
+    switchRoom(room, name || 'Chat');
+    navigate('/chat', { replace: true });
+  }, [location.search, profile, channels]);
 
   // ── Conversation list: committee pinned, then most recent first ──────────
   const rooms = [
@@ -350,55 +445,11 @@ export default function Chat() {
   // Opening a chat lands at the newest message without a long smooth scroll
   useEffect(() => { if (messages.length) scrollToBottom(false); }, [activeRoom, messages.length > 0]);
 
-  const Avatar = ({ kind, name, size = 44 }: { kind: string; name: string; size?: number }) => (
-    <span className="wa-avatar" style={{ width: size, height: size }}>
-      {kind === 'global' ? <IconGlobe /> : kind === 'bloc' ? <IconLock /> : initials(name)}
-    </span>
-  );
-
   const preview = (roomId: string) => {
     const m = lastByRoom.get(roomId);
     if (!m) return roomId === profile?.committee ? 'Everyone in your committee' : 'No messages yet';
     const who = m.sender_id === authUser?.id ? 'You' : (m.users?.delegation || m.users?.role || '');
     return `${who ? who + ': ' : ''}${m.content}`;
-  };
-
-  const renderMessages = () => {
-    const items: React.ReactNode[] = [];
-    const group = activeKind !== 'dm';
-    messages.forEach((m, i) => {
-      const prev = messages[i - 1];
-      const ts = m.timestamp || m.created_at;
-      const newDay = !prev || !isSameDay(prev.timestamp || prev.created_at, ts);
-      if (newDay) items.push(<div key={`sep-${i}`} className="wa-day"><span>{formatDateSeparator(ts)}</span></div>);
-      const isMe = m.sender_id === authUser?.id;
-      const continued = !newDay && prev && prev.sender_id === m.sender_id
-        && toUTC(ts).getTime() - toUTC(prev.timestamp || prev.created_at).getTime() < GROUP_GAP_MS;
-      const replied = m.reply_to_message;
-      const name = senderName(m.users);
-      items.push(
-        <div key={m.id ?? i} className={`wa-row ${isMe ? 'me' : 'them'}${continued ? ' cont' : ''}`} onDoubleClick={() => !m._sending && handleReply(m)}>
-          <div className={`wa-bubble${m._sending ? ' sending' : ''}`}>
-            {group && !isMe && !continued && <span className="wa-name" style={{ color: colorFor(name) }}>{name}</span>}
-            {replied && (
-              <div className="wa-quote">
-                <span style={{ color: colorFor(senderName(replied.users)) }}>{senderName(replied.users)}</span>
-                <p>{replied.content}</p>
-              </div>
-            )}
-            <span className="wa-text">{m.content}</span>
-            <span className="wa-meta">
-              {formatTime(ts)}
-              {isMe && (m._sending ? <IconClock /> : <IconCheck />)}
-            </span>
-          </div>
-          {!m._sending && (
-            <button className="wa-reply" onClick={() => handleReply(m)} aria-label="Reply" title="Reply"><IconReply /></button>
-          )}
-        </div>
-      );
-    });
-    return items;
   };
 
   return (
@@ -410,8 +461,9 @@ export default function Chat() {
         <div className="wa-list__head">
           <h1 className="wa-list__title">Chats</h1>
           <div className="wa-list__tools">
-            <button className="wa-icon" onClick={toggleSound} title={soundEnabled ? 'Mute notification sounds' : 'Turn on notification sounds'}>
-              {soundEnabled ? <IconBell /> : <IconBellOff />}
+            <button className="wa-icon" onClick={() => setNotifOn(!notifOn)} aria-pressed={!notifOn}
+              title={notifOn ? 'Notifications on: tap to mute pop-ups and sound' : 'Notifications muted: tap to turn on'}>
+              {notifOn ? <IconBell /> : <IconBellOff />}
             </button>
             {!isChair && (
               <button className="wa-newgroup" onClick={() => setIsBlocModal(true)} title="Create a bloc group chat"><IconGroupAdd /><span>New group</span></button>
@@ -466,9 +518,9 @@ export default function Chat() {
 
         <div className="wa-wall" ref={listRef} onScroll={onScroll}>
           {messages.length === 0 && (
-            <div className="wa-empty"><span>No messages yet. Say hello.</span></div>
+            <div className="wa-empty"><span>{loadingRoom ? 'Loading messages…' : 'No messages yet. Say hello.'}</span></div>
           )}
-          {renderMessages()}
+          <MessageList messages={messages} meId={authUser?.id} group={activeKind !== 'dm'} onReply={handleReply} onRetry={handleRetry} />
           <div ref={scrollRef} />
         </div>
 
@@ -509,7 +561,7 @@ export default function Chat() {
                   if (e.key === 'Escape' && replyingTo) setReplyingTo(null);
                 }}
               />
-              <button type="submit" className="wa-send" disabled={!input.trim()} aria-label="Send"><IconSend /></button>
+              <button type="submit" className="wa-send" disabled={!input.trim()} aria-label="Send" onMouseDown={e => e.preventDefault()}><IconSend /></button>
             </div>
           </form>
         )}
@@ -565,7 +617,7 @@ export default function Chat() {
 }
 
 const CSS = `
-  .wa { display:grid; grid-template-columns:minmax(300px, 380px) minmax(0, 1fr); height:100vh; min-height:0; background:var(--bg); }
+  .wa { display:grid; grid-template-columns:minmax(300px, 380px) minmax(0, 1fr); height:100dvh; min-height:0; background:var(--bg); }
 
   /* list */
   .wa-list { display:flex; flex-direction:column; min-height:0; min-width:0; border-right:1px solid var(--border); background:var(--bg-2); }
@@ -626,7 +678,9 @@ const CSS = `
   .wa-row:not(.cont).them .wa-bubble::before, .wa-row:not(.cont).me .wa-bubble::before { content:''; position:absolute; top:0; width:8px; height:13px; }
   .wa-row:not(.cont).them .wa-bubble::before { left:-7px; background:var(--bg-2); clip-path:polygon(100% 0, 0 0, 100% 100%); }
   .wa-row:not(.cont).me .wa-bubble::before { right:-7px; background:color-mix(in srgb, var(--green) 30%, var(--bg-2)); clip-path:polygon(0 0, 100% 0, 0 100%); }
-  .wa-bubble.sending { opacity:.75; }
+  .wa-bubble.sending { opacity:.8; }
+  .wa-bubble.failed { box-shadow:inset 0 0 0 1px rgba(239,68,68,.5); }
+  .wa-retry { border:0; background:none; padding:0; font:500 11px var(--sans); color:#EF4444; cursor:pointer; }
   .wa-name { display:block; font-size:12.5px; font-weight:600; margin-bottom:2px; }
   .wa-text { white-space:pre-wrap; }
   .wa-meta { float:right; display:inline-flex; align-items:center; gap:3px; margin:6px 0 -4px 10px; font-size:11px; color:var(--text-muted); white-space:nowrap; }

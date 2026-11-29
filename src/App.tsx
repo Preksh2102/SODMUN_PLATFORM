@@ -1,8 +1,8 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { BrowserRouter as Router, Routes, Route, Link, Navigate, useLocation, useNavigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './AuthContext';
 import { supabase } from './api';
-import { subscribeToMessagePoll } from './committeeApi';
+import { subscribeToMessagePoll, getPeople, getBlocName, displayName, notificationsOn, useNotificationsOn, playPing, plainText, ANNOUNCEMENTS_ROOM } from './live';
 import Login from './Login';
 import Chat from './Chat';
 import ResolutionUploads from './ResolutionUploads';
@@ -21,15 +21,16 @@ import ThemeSwitch from './ThemeSwitch';
 
 // ─── TYPES ────────────────────────────────────────────────────────────────────
 interface Notification {
-  id: string;
-  sender: string;       // display name
-  senderRole: string;
+  id: string;           // message id: one notification per message, ever
+  room: string;         // recipient_group
+  kind: 'global' | 'bloc' | 'dm' | 'announcement';
+  title: string;        // where it happened
+  sender: string;
   content: string;
-  room: string;         // recipient_group value
-  roomLabel: string;
   timestamp: Date;
   read: boolean;
 }
+interface ToastItem { room: string; notif: Notification; count: number; version: number; leaving?: boolean; }
 
 // ─── ICONS ────────────────────────────────────────────────────────────────────
 const IconMega    = () => <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 11l18-5v12L3 14v-3z"/><path d="M11.6 16.8a3 3 0 1 1-5.8-1.6"/></svg>;
@@ -65,6 +66,7 @@ const timeAgo = (d: Date) => {
 };
 
 const roomIcon = (room: string) => {
+  if (room === ANNOUNCEMENTS_ROOM) return <IconMega />;
   if (room.startsWith('dm_'))   return <IconDM />;
   if (room.startsWith('bloc_')) return <IconLock />;
   return <IconGlobe />;
@@ -79,117 +81,66 @@ const LoadingScreen = ({ label }: { label: string }) => (
 );
 
 // ─── TOAST ────────────────────────────────────────────────────────────────────
-const Toast = ({ notif, onDismiss, onGo }: { notif: Notification; onDismiss: () => void; onGo: () => void }) => {
+// One toast per conversation: more messages in the same chat update it ("3 new")
+// and restart its timer instead of stacking.
+const Toast = ({ t, onDismiss, onGo }: { t: ToastItem; onDismiss: () => void; onGo: () => void }) => {
   useEffect(() => {
-    const t = setTimeout(onDismiss, 5000);
-    return () => clearTimeout(t);
-  }, []);
-
+    const h = setTimeout(onDismiss, 6000);
+    return () => clearTimeout(h);
+  }, [t.version]);
+  const n = t.notif;
+  const showSender = n.kind === 'global' || n.kind === 'bloc';
   return (
-    <div
-      className="toast-card"
-      onClick={onGo}
-      style={{ cursor: 'pointer' }}
-    >
-      <div style={{ display:'flex', justifyContent:'space-between', alignItems:'flex-start', gap:8 }}>
-        <div style={{ display:'flex', alignItems:'center', gap:6, minWidth:0 }}>
-          <span style={{ color:'var(--accent)', opacity:0.75, flexShrink:0 }}>{roomIcon(notif.room)}</span>
-          <span style={{ fontSize:'10px', fontWeight:500, textTransform:'uppercase', letterSpacing:'1px', color:'var(--accent)', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>
-            {notif.roomLabel}
-          </span>
+    <div className={`toast-card${t.leaving ? ' is-leaving' : ''}`} onClick={onGo} role="status">
+      <span className="toast-ico">{roomIcon(n.room)}</span>
+      <div className="toast-body">
+        <div className="toast-top">
+          <strong>{n.title}</strong>
+          {t.count > 1 && <span className="toast-count">{t.count} new</span>}
         </div>
-        <button
-          onClick={e => { e.stopPropagation(); onDismiss(); }}
-          style={{ background:'transparent', border:'none', cursor:'pointer', color:'var(--text-muted)', display:'flex', alignItems:'center', padding:2, flexShrink:0 }}
-        ><IconClose /></button>
+        <p>{showSender && <b>{n.sender}: </b>}{n.content}</p>
       </div>
-      <p style={{ fontSize:'12px', fontWeight:500, color:'var(--text-primary)', margin:'4px 0 2px' }}>{notif.sender}</p>
-      <p style={{ fontSize:'12px', color:'var(--text-secondary)', fontWeight:400, lineHeight:1.4, overflow:'hidden', display:'-webkit-box', WebkitLineClamp:2, WebkitBoxOrient:'vertical' }}>
-        {notif.content}
-      </p>
-      {/* Progress bar */}
-      <div style={{ position:'absolute', bottom:0, left:0, right:0, height:2, background:'rgba(var(--tint),0.06)', borderRadius:'0 0 14px 14px', overflow:'hidden' }}>
-        <div className="toast-progress" />
-      </div>
+      <button className="toast-x" aria-label="Dismiss" onClick={e => { e.stopPropagation(); onDismiss(); }}><IconClose /></button>
+      <span className="toast-bar"><span key={t.version} /></span>
     </div>
   );
 };
 
 // ─── NOTIFICATION PANEL ───────────────────────────────────────────────────────
 const NotifPanel = ({
-  notifs, onClose, onMarkAllRead, onClear, onGoToRoom
+  notifs, on, onToggle, onClose, onMarkAllRead, onClear, onGo,
 }: {
-  notifs: Notification[];
-  onClose: () => void;
-  onMarkAllRead: () => void;
-  onClear: () => void;
-  onGoToRoom: (notif: Notification) => void;
+  notifs: Notification[]; on: boolean; onToggle: () => void;
+  onClose: () => void; onMarkAllRead: () => void; onClear: () => void; onGo: (n: Notification) => void;
 }) => {
   const unread = notifs.filter(n => !n.read).length;
-
   return (
-    <div className="notif-panel">
-      {/* Header */}
-      <div style={{ padding:'16px 16px 12px', borderBottom:'1px solid rgba(var(--tint),0.07)', display:'flex', alignItems:'center', justifyContent:'space-between' }}>
-        <div style={{ display:'flex', alignItems:'center', gap:8 }}>
-          <span style={{ fontSize:'13px', fontWeight:600, color:'var(--text-primary)' }}>Notifications</span>
-          {unread > 0 && (
-            <span style={{ background:'var(--accent)', color:'#fff', fontSize:'10px', fontWeight:600, padding:'1px 6px', borderRadius:'99px' }}>{unread}</span>
-          )}
-        </div>
-        <div style={{ display:'flex', gap:4 }}>
-          {unread > 0 && (
-            <button onClick={onMarkAllRead} style={{ background:'transparent', border:'none', cursor:'pointer', fontSize:'11px', color:'var(--accent)', fontWeight:500, fontFamily:'var(--sans)', padding:'4px 8px', borderRadius:6, transition:'background 0.1s' }}
-              onMouseEnter={e=>(e.currentTarget as HTMLElement).style.background='rgba(34,164,87,0.07)'}
-              onMouseLeave={e=>(e.currentTarget as HTMLElement).style.background='transparent'}
-            >Mark all read</button>
-          )}
-          <button onClick={onClose} style={{ width:26, height:26, borderRadius:7, border:'1px solid rgba(var(--tint),0.09)', background:'rgba(var(--tint),0.03)', cursor:'pointer', display:'flex', alignItems:'center', justifyContent:'center', color:'var(--text-muted)' }}><IconClose /></button>
-        </div>
+    <div className="notif-panel" role="dialog" aria-label="Notifications">
+      <div className="np-head">
+        <strong>Notifications</strong>
+        {unread > 0 && <span className="np-count">{unread}</span>}
+        <span style={{ flex: 1 }} />
+        {unread > 0 && <button className="np-link" onClick={onMarkAllRead}>Mark all read</button>}
+        <button className="np-close" onClick={onClose} aria-label="Close"><IconClose /></button>
       </div>
-
-      {/* List */}
-      <div style={{ maxHeight:340, overflowY:'auto' }}>
+      <button className="np-toggle" role="switch" aria-checked={on} onClick={onToggle}>
+        <span><b>Pop-ups and sound</b><small>{on ? 'On. New messages pop up here and ping.' : 'Off. You’ll still see unread counts.'}</small></span>
+        <span className={`np-switch${on ? ' is-on' : ''}`}><span /></span>
+      </button>
+      <div className="np-list">
         {notifs.length === 0 ? (
-          <div style={{ padding:'36px 16px', textAlign:'center' }}>
-            <div style={{ fontSize:28, marginBottom:8 }}>🔔</div>
-            <p style={{ fontSize:'13px', color:'var(--text-muted)', fontWeight:500 }}>No notifications yet</p>
-            <p style={{ fontSize:'11px', color:'var(--text-muted)', marginTop:4 }}>New messages will appear here</p>
-          </div>
-        ) : (
-          notifs.map(n => (
-            <div
-              key={n.id}
-              onClick={() => onGoToRoom(n)}
-              className={`notif-item ${!n.read ? 'notif-unread' : ''}`}
-            >
-              <div style={{ display:'flex', alignItems:'flex-start', gap:10 }}>
-                {/* Unread dot */}
-                <div style={{ width:7, height:7, borderRadius:'50%', background: n.read ? 'transparent' : 'var(--accent)', marginTop:5, flexShrink:0, transition:'background 0.2s' }} />
-                <div style={{ flex:1, minWidth:0 }}>
-                  <div style={{ display:'flex', alignItems:'center', gap:5, marginBottom:3 }}>
-                    <span style={{ color: n.read ? 'var(--text-muted)' : 'var(--accent)', opacity:0.85 }}>{roomIcon(n.room)}</span>
-                    <span style={{ fontSize:'10px', fontWeight:500, textTransform:'uppercase', letterSpacing:'0.8px', color: n.read ? 'var(--text-muted)' : 'var(--accent)' }}>{n.roomLabel}</span>
-                    <span style={{ fontSize:'10px', color:'var(--text-muted)', fontWeight:400, marginLeft:'auto', whiteSpace:'nowrap' }}>{timeAgo(n.timestamp)}</span>
-                  </div>
-                  <p style={{ fontSize:'12px', fontWeight: n.read ? 500 : 700, color:'var(--text-primary)', marginBottom:2 }}>{n.sender}</p>
-                  <p style={{ fontSize:'12px', color:'var(--text-muted)', fontWeight:400, lineHeight:1.4, overflow:'hidden', display:'-webkit-box', WebkitLineClamp:2, WebkitBoxOrient:'vertical' }}>{n.content}</p>
-                </div>
-              </div>
-            </div>
-          ))
-        )}
+          <div className="np-empty"><b>You’re all caught up</b><span>New messages and announcements show up here.</span></div>
+        ) : notifs.map(n => (
+          <button key={n.id} onClick={() => onGo(n)} className={`np-item${n.read ? '' : ' is-unread'}`}>
+            <span className="np-ico">{roomIcon(n.room)}</span>
+            <span className="np-body">
+              <span className="np-top"><b>{n.title}</b><time>{timeAgo(n.timestamp)}</time></span>
+              <span className="np-text">{(n.kind === 'global' || n.kind === 'bloc') && <em>{n.sender}: </em>}{n.content}</span>
+            </span>
+          </button>
+        ))}
       </div>
-
-      {/* Footer */}
-      {notifs.length > 0 && (
-        <div style={{ padding:'10px 14px', borderTop:'1px solid rgba(var(--tint),0.07)', display:'flex', justifyContent:'flex-end' }}>
-          <button onClick={onClear} style={{ background:'transparent', border:'none', cursor:'pointer', fontSize:'11px', color:'var(--text-muted)', fontWeight:500, fontFamily:'var(--sans)', padding:'4px 8px', borderRadius:6, transition:'all 0.1s' }}
-            onMouseEnter={e=>(e.currentTarget as HTMLElement).style.color='#DC2626'}
-            onMouseLeave={e=>(e.currentTarget as HTMLElement).style.color='var(--text-muted)'}
-          >Clear all</button>
-        </div>
-      )}
+      {notifs.length > 0 && <div className="np-foot"><button className="np-link np-link--muted" onClick={onClear}>Clear all</button></div>}
     </div>
   );
 };
@@ -320,7 +271,10 @@ const AppShell = () => {
   const [showUserMenu, setShowUM] = useState(false);
   const [showNotifPanel, setShowNP] = useState(false);
   const [notifications, setNotifs] = useState<Notification[]>([]);
-  const [toasts, setToasts]       = useState<Notification[]>([]);
+  const [toasts, setToasts]       = useState<ToastItem[]>([]);
+  const [notifOn, setNotifOn]     = useNotificationsOn();
+  const navigate                  = useNavigate();
+  const pathRef                   = useRef('/');
 
   const userMenuRef  = useRef<HTMLDivElement>(null);
   const notifPanelRef = useRef<HTMLDivElement>(null);
@@ -328,8 +282,10 @@ const AppShell = () => {
   const location     = useLocation();
 
   const isChair = role !== 'Delegate' && role !== null;
-  const unreadCount = notifications.filter(n => !n.read).length;
-  const onChatPage  = location.pathname === '/chat';
+  const unreadCount = notifications.filter(n => !n.read && n.kind !== 'announcement').length;
+  const unreadAll   = notifications.filter(n => !n.read).length;
+  const unreadNews  = notifications.filter(n => !n.read && n.kind === 'announcement').length;
+  useEffect(() => { pathRef.current = location.pathname; }, [location.pathname]);
   // Close mobile drawer on route change
   useEffect(() => { setMobileOpen(false); }, [location.pathname]);
 
@@ -357,63 +313,80 @@ const AppShell = () => {
         : rows.filter(p => p.to_user === user.id && p.question_status === 'approved' && (!p.answer_status || p.answer_status === 'rejected')).length);
     };
     count();
-    const t = setInterval(count, 15000);
+    const t = setInterval(count, 30000);
     return () => clearInterval(t);
-  }, [user?.id, profile?.committee, profile?.role, location.pathname]);
+  }, [user?.id, profile?.committee, profile?.role, location.pathname === '/pois']);
 
-  // ── Notification listener — shared poller, no WebSocket ──
-  // Subscribes to the same unified cross-tab poller Chat.tsx uses. This was
-  // previously its own separate WebSocket channel (app_notifications),
-  // meaning every user held TWO connections — one for Chat, one for this.
-  // Now it's a third independent subscriber to the same single poll cycle,
-  // adding zero extra server requests.
+  // ── Notifications: one per message, grouped toasts, respects the on/off switch ──
   useEffect(() => {
     if (!user) return;
-    const unsubscribe = subscribeToMessagePoll((incoming: any[]) => {
-      incoming.forEach(async (msg: any) => {
-        if (msg.sender_id === user.id) return;
+    return subscribeToMessagePoll(async (incoming) => {
+      const p = profileRef.current;
+      if (!p || !incoming.length) return;
+      const chair = p.role !== 'Delegate';
+      const relevant = incoming.filter(m => m.sender_id !== user.id && (
+        m.recipient_group === ANNOUNCEMENTS_ROOM ||
+        m.recipient_group === p.committee ||
+        (m.recipient_group?.startsWith('dm_') && m.recipient_group.includes(user.id)) ||
+        (m.recipient_group?.startsWith('bloc_') && !chair)   // chairs see bloc unread counts in Chat, without pings
+      ));
+      if (!relevant.length) return;
 
-        const { data: sender } = await supabase.from('users').select('role,delegation,committee').eq('id', msg.sender_id).single();
-        const p = profileRef.current;
+      const people = await getPeople(relevant.map(m => m.sender_id));
+      const built: Notification[] = await Promise.all(relevant.map(async m => {
+        const room = m.recipient_group;
+        const sender = displayName(people.get(m.sender_id));
+        const kind: Notification['kind'] = room === ANNOUNCEMENTS_ROOM ? 'announcement' : room.startsWith('dm_') ? 'dm' : room.startsWith('bloc_') ? 'bloc' : 'global';
+        const title = kind === 'announcement' ? 'Announcement' : kind === 'dm' ? sender : kind === 'bloc' ? await getBlocName(room) : 'Global Committee';
+        const raw = kind === 'announcement' ? plainText(m.content) : (m.content || '');
+        return { id: String(m.id), room, kind, title, sender, content: raw.length > 160 ? raw.slice(0, 157) + '…' : raw, timestamp: new Date(), read: false };
+      }));
 
-        const isGlobal = msg.recipient_group === p?.committee;
-        const isDM     = msg.recipient_group?.startsWith('dm_') && msg.recipient_group?.includes(user.id);
-        const isBloc   = msg.recipient_group?.startsWith('bloc_') && sender?.committee === p?.committee;
+      const path = pathRef.current;
+      const lookingAt = (n: Notification) => !document.hidden &&
+        (n.kind === 'announcement' ? path === '/announcements' : path === '/chat');
 
-        if (!isGlobal && !isDM && !isBloc) return;
+      let added: Notification[] = [];
+      setNotifs(prev => {
+        const have = new Set(prev.map(n => n.id));
+        added = built.filter(n => !have.has(n.id)).map(n => ({ ...n, read: lookingAt(n) }));
+        return added.length ? [...added.slice().reverse(), ...prev].slice(0, 50) : prev;
+      });
 
-        let roomLabel = 'Committee';
-        if (msg.recipient_group === p?.committee) roomLabel = 'Global Committee';
-        else if (isDM) roomLabel = 'Direct Message';
-        else if (isBloc) roomLabel = 'Bloc Bloc';
-
-        const notif: Notification = {
-          id: `${msg.id ?? Date.now()}-${Math.random()}`,
-          sender: sender?.role === 'Delegate' ? (sender?.delegation || 'Delegate') : `${sender?.role} · ${sender?.committee}`,
-          senderRole: sender?.role || '',
-          content: msg.content,
-          room: msg.recipient_group,
-          roomLabel,
-          timestamp: new Date(),
-          read: false,
-        };
-
-        setNotifs(prev => [notif, ...prev].slice(0, 50));
-
-        if (location.pathname !== '/chat') {
-          setToasts(prev => [notif, ...prev].slice(0, 3));
+      if (!notificationsOn()) return;
+      const pop = built.filter(n => !lookingAt(n));
+      if (!pop.length) return;
+      playPing(pop.some(n => n.kind === 'dm'));
+      setToasts(prev => {
+        const next = prev.filter(t => !t.leaving);
+        for (const n of pop) {
+          const i = next.findIndex(t => t.room === n.room);
+          if (i >= 0) next[i] = { ...next[i], notif: n, count: next[i].count + 1, version: next[i].version + 1 };
+          else next.push({ room: n.room, notif: n, count: 1, version: 1 });
         }
+        return next.slice(-3);
       });
     });
-    return unsubscribe;
-  }, [user]);
+  }, [user?.id]);
 
-  // ── Mark notifications read when visiting chat ──
+  // Turning notifications off clears anything on screen straight away
+  useEffect(() => { if (!notifOn) setToasts([]); }, [notifOn]);
+
+  // ── Mark notifications read where they're being looked at ──
   useEffect(() => {
-    if (onChatPage) {
-      setNotifs(prev => prev.map(n => ({ ...n, read: true })));
-    }
-  }, [onChatPage]);
+    const onChat = location.pathname === '/chat', onNews = location.pathname === '/announcements';
+    if (!onChat && !onNews) return;
+    setNotifs(prev => prev.some(n => !n.read && (n.kind === 'announcement' ? onNews : onChat))
+      ? prev.map(n => (n.kind === 'announcement' ? onNews : onChat) ? { ...n, read: true } : n) : prev);
+    setToasts(prev => prev.filter(t => t.notif.kind === 'announcement' ? !onNews : !onChat));
+  }, [location.pathname]);
+
+  const goTo = (n: Notification) => {
+    setNotifs(p => p.map(x => x.room === n.room ? { ...x, read: true } : x));
+    setToasts(p => p.filter(t => t.room !== n.room));
+    setShowNP(false);
+    navigate(n.kind === 'announcement' ? '/announcements' : `/chat?room=${encodeURIComponent(n.room)}`);
+  };
 
   // ── Outside click handlers ──
   useEffect(() => {
@@ -425,12 +398,15 @@ const AppShell = () => {
     return () => document.removeEventListener('mousedown', h);
   }, []);
 
-  const dismissToast = (id: string) => setToasts(p => p.filter(t => t.id !== id));
+  const dismissToast = (room: string) => {
+    setToasts(p => p.map(t => t.room === room ? { ...t, leaving: true } : t));
+    setTimeout(() => setToasts(p => p.filter(t => !(t.room === room && t.leaving))), 220);
+  };
 
   const sidebarW = collapsed ? 68 : 240;
 
   return (
-    <div style={{ display:'flex', height:'100vh', width:'100vw', overflow:'hidden', background:'var(--bg-base)', fontFamily:'var(--sans)' }}>
+    <div style={{ display:'flex', height:'100dvh', width:'100vw', overflow:'hidden', background:'var(--bg-base)', fontFamily:'var(--sans)' }}>
       <style>{`
         /* ── Nav item (website-style: quiet text, green active rail) ── */
         .nav-item { display:flex; align-items:center; gap:11px; padding:9px 12px; border-radius:10px; font-size:13.5px; font-weight:400; color:var(--text-muted); cursor:pointer; transition:color .3s var(--ease), background .3s var(--ease); border:0; margin-bottom:2px; white-space:nowrap; position:relative; user-select:none; letter-spacing:-0.005em; }
@@ -460,21 +436,65 @@ const AppShell = () => {
         .new-bloc-btn:hover { background:var(--green); color:#fff; box-shadow:none; }
 
         /* ── Notification panel ── */
-        .notif-panel { position:fixed; bottom:80px; left:12px; width:320px; background:var(--bg-2); border:1px solid var(--border); border-radius:14px; box-shadow:var(--shadow-lg); overflow:hidden; animation:panelIn .35s var(--ease-out); z-index:600; }
+        .notif-panel { position:fixed; bottom:80px; left:12px; width:340px; max-width:calc(100vw - 24px); background:var(--bg-2); border:1px solid var(--border); border-radius:16px; box-shadow:var(--shadow-lg); overflow:hidden; animation:panelIn .25s var(--ease-out); z-index:600; display:flex; flex-direction:column; }
         @keyframes panelIn { from{opacity:0;transform:translateY(8px)} to{opacity:1;transform:none} }
+        .np-head { display:flex; align-items:center; gap:8px; padding:14px 14px 10px 16px; }
+        .np-head strong { font-size:14px; font-weight:600; color:var(--text-primary); }
+        .np-count { background:var(--green); color:#fff; font-size:10.5px; font-weight:600; padding:1px 7px; border-radius:99px; }
+        .np-link { background:none; border:0; cursor:pointer; font:500 12px var(--sans); color:var(--green-2); padding:4px 8px; border-radius:8px; }
+        .np-link:hover { background:var(--green-wash); }
+        .np-link--muted { color:var(--text-muted); }
+        .np-link--muted:hover { color:#EF4444; background:rgba(239,68,68,.08); }
+        .np-close { width:28px; height:28px; border-radius:99px; border:0; background:transparent; color:var(--text-muted); cursor:pointer; display:grid; place-items:center; }
+        .np-close:hover { background:var(--bg-3); color:var(--text-primary); }
+        .np-toggle { display:flex; align-items:center; gap:12px; margin:0 10px 8px; padding:10px 12px; border:0; border-radius:12px; background:var(--bg-3); cursor:pointer; text-align:left; color:var(--text-primary); }
+        .np-toggle > span:first-child { flex:1; display:flex; flex-direction:column; gap:2px; }
+        .np-toggle b { font-size:13px; font-weight:500; }
+        .np-toggle small { font-size:11.5px; color:var(--text-muted); }
+        .np-switch { width:36px; height:22px; border-radius:99px; background:var(--border-strong); position:relative; transition:background .2s; flex-shrink:0; }
+        .np-switch > span { position:absolute; top:3px; left:3px; width:16px; height:16px; border-radius:99px; background:#fff; box-shadow:0 1px 2px rgba(0,0,0,.25); transition:transform .2s var(--ease-out); }
+        .np-switch.is-on { background:var(--green); }
+        .np-switch.is-on > span { transform:translateX(14px); }
+        .np-list { max-height:360px; overflow-y:auto; border-top:1px solid var(--border); }
+        .np-item { display:flex; gap:10px; width:100%; padding:11px 16px; border:0; border-bottom:1px solid var(--border); background:transparent; cursor:pointer; text-align:left; color:var(--text-primary); }
+        .np-item:last-child { border-bottom:0; }
+        .np-item:hover { background:var(--bg-3); }
+        .np-item.is-unread { background:var(--green-wash); }
+        .np-ico { width:28px; height:28px; border-radius:99px; display:grid; place-items:center; background:rgba(var(--tint),0.06); color:var(--text-muted); flex-shrink:0; }
+        .np-item.is-unread .np-ico { color:var(--green-2); }
+        .np-body { flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
+        .np-top { display:flex; gap:8px; align-items:baseline; }
+        .np-top b { flex:1; min-width:0; font-size:13px; font-weight:500; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .np-top time { font-size:11px; color:var(--text-muted); white-space:nowrap; }
+        .np-text { font-size:12.5px; color:var(--text-muted); line-height:1.4; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+        .np-text em { font-style:normal; color:var(--text-secondary); }
+        .np-empty { padding:32px 16px; text-align:center; display:flex; flex-direction:column; gap:4px; }
+        .np-empty b { font-size:13px; font-weight:500; color:var(--text-primary); }
+        .np-empty span { font-size:12px; color:var(--text-muted); }
+        .np-foot { padding:8px 10px; border-top:1px solid var(--border); display:flex; justify-content:flex-end; }
 
-        .notif-item { padding:12px 16px; cursor:pointer; transition:background 0.1s; border-bottom:1px solid var(--border); }
-        .notif-item:last-child { border-bottom:none; }
-        .notif-item:hover { background:var(--bg-3); }
-        .notif-item.notif-unread { background:var(--green-wash); }
-        .notif-item.notif-unread:hover { background:rgba(34,164,87,0.18); }
-
-        /* ── Toast ── */
-        .toast-card { position:relative; background:var(--bg-2); border:1px solid var(--border); border-radius:14px; padding:14px 14px 16px; width:300px; box-shadow:var(--shadow-lg); overflow:hidden; animation:toastIn .5s var(--ease-out); transition:transform 0.15s, opacity 0.15s; }
-        .toast-card:hover { transform:translateY(-2px); }
-        @keyframes toastIn { from{opacity:0;transform:translateY(16px)} to{opacity:1;transform:none} }
+        /* ── Toasts: one per conversation, newest at the bottom ── */
+        .toast-stack { position:fixed; right:20px; bottom:20px; z-index:3000; display:flex; flex-direction:column; gap:8px; pointer-events:none; width:340px; }
+        .toast-card { pointer-events:auto; position:relative; display:flex; align-items:flex-start; gap:11px; padding:12px 12px 14px 14px; background:var(--bg-2); border:1px solid var(--border); border-radius:14px; box-shadow:var(--shadow-lg); overflow:hidden; cursor:pointer; animation:toastIn .28s var(--ease-out); transition:transform .2s var(--ease-out), opacity .2s; }
+        .toast-card:hover { transform:translateY(-1px); }
+        .toast-card.is-leaving { opacity:0; transform:translateX(12px); }
+        @keyframes toastIn { from{opacity:0;transform:translateY(10px) scale(.98)} to{opacity:1;transform:none} }
+        .toast-ico { width:32px; height:32px; border-radius:99px; display:grid; place-items:center; background:var(--green-wash); color:var(--green-2); flex-shrink:0; }
+        .toast-body { flex:1; min-width:0; }
+        .toast-top { display:flex; align-items:center; gap:8px; }
+        .toast-top strong { font-size:13px; font-weight:600; color:var(--text-primary); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+        .toast-count { font-size:10.5px; font-weight:600; color:var(--green-2); background:var(--green-wash); padding:1px 7px; border-radius:99px; white-space:nowrap; }
+        .toast-body p { margin-top:2px; font-size:12.5px; color:var(--text-secondary); line-height:1.4; overflow:hidden; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; }
+        .toast-body p b { font-weight:500; color:var(--text-primary); }
+        .toast-x { width:24px; height:24px; border-radius:99px; border:0; background:transparent; color:var(--text-muted); cursor:pointer; display:grid; place-items:center; flex-shrink:0; }
+        .toast-x:hover { background:var(--bg-3); color:var(--text-primary); }
+        .toast-bar { position:absolute; left:0; right:0; bottom:0; height:2px; background:rgba(var(--tint),0.06); }
+        .toast-bar > span { display:block; height:100%; background:var(--green); animation:toastProgress 6s linear forwards; }
         @keyframes toastProgress { from{width:100%} to{width:0%} }
-        .toast-progress { height:100%; background:var(--green); border-radius:0 0 14px 14px; animation:toastProgress 5s linear forwards; }
+        @media (max-width: 768px) {
+          .toast-stack { left:12px; right:12px; width:auto; bottom:calc(72px + env(safe-area-inset-bottom)); }
+        }
+        @media (prefers-reduced-motion: reduce) { .toast-card, .notif-panel { animation:none; } .toast-bar > span { animation:none; width:0; } }
 
         /* ── User footer ── */
         .user-footer { border-top:1px solid var(--border); padding-top:12px; margin-top:12px; }
@@ -569,8 +589,8 @@ const AppShell = () => {
           <nav style={{ display:'flex', flexDirection:'column', gap:0 }}>
             <NavItem to="/"              icon={<IconHome />} label="Home"          collapsed={collapsed} />
             <NavItem to="/chat"          icon={<IconChat />} label="Chat"          collapsed={collapsed} badge={unreadCount} />
-            <NavItem to="/announcements" icon={<IconMega />} label="Announcements" collapsed={collapsed} />
-            <NavItem to="/pois"          icon={<IconPoi />}  label="POIs"          collapsed={collapsed} badge={poiCount} />
+            <NavItem to="/announcements" icon={<IconMega />} label="Announcements" collapsed={collapsed} badge={unreadNews} />
+            <NavItem to="/pois"          icon={<IconPoi />}  label="E-POI chits"          collapsed={collapsed} badge={poiCount} />
             <NavItem to="/resolutions"   icon={<IconDocs />} label="Resolutions"   collapsed={collapsed} />
             <NavItem to="/soddy"         icon={<IconSpark />} label="Soddy AI"     collapsed={collapsed} />
             {role === 'Admin' && <NavItem to="/admin" icon={<IconShield />} label="Admin" collapsed={collapsed} />}
@@ -603,14 +623,14 @@ const AppShell = () => {
                 <span className="side-label" style={{ marginBottom:0 }}>Notifications</span>
               )}
               <button
-                className={`bell-btn ${unreadCount>0?'has-unread':''}`}
+                className={`bell-btn ${unreadAll>0?'has-unread':''}`}
                 onClick={()=>setShowNP(v=>!v)}
-                title="Notifications"
+                title={notifOn ? 'Notifications' : 'Notifications (pop-ups off)'}
               >
-                <IconBell dot={unreadCount > 0} />
-                {collapsed && unreadCount > 0 && (
+                <IconBell dot={unreadAll > 0} />
+                {collapsed && unreadAll > 0 && (
                   <span style={{ position:'absolute', top:3, right:3, minWidth:14, height:14, borderRadius:99, background:'var(--accent)', color:'#fff', fontSize:8, fontWeight:600, display:'flex', alignItems:'center', justifyContent:'center', padding:'0 3px', border:'1.5px solid var(--border)' }}>
-                    {unreadCount > 9 ? '9+' : unreadCount}
+                    {unreadAll > 9 ? '9+' : unreadAll}
                   </span>
                 )}
               </button>
@@ -619,14 +639,12 @@ const AppShell = () => {
             {showNotifPanel && (
               <NotifPanel
                 notifs={notifications}
+                on={notifOn}
+                onToggle={() => setNotifOn(!notifOn)}
                 onClose={() => setShowNP(false)}
-                onMarkAllRead={() => setNotifs(p => p.map(n => ({...n, read:true})))}
+                onMarkAllRead={() => setNotifs(p => p.map(n => ({ ...n, read: true })))}
                 onClear={() => setNotifs([])}
-                onGoToRoom={(notif) => {
-                  setNotifs(p => p.map(n => n.id===notif.id ? {...n,read:true} : n));
-                  setShowNP(false);
-                  window.location.href = '/chat';
-                }}
+                onGo={goTo}
               />
             )}
           </div>
@@ -681,8 +699,8 @@ const AppShell = () => {
             <nav style={{ display:'flex', flexDirection:'column', gap:0 }}>
               <NavItem to="/"              icon={<IconHome />} label="Home"          collapsed={false} />
               <NavItem to="/chat"          icon={<IconChat />} label="Chat"          collapsed={false} badge={unreadCount} />
-              <NavItem to="/announcements" icon={<IconMega />} label="Announcements" collapsed={false} />
-              <NavItem to="/pois"          icon={<IconPoi />}  label="POIs"          collapsed={false} badge={poiCount} />
+              <NavItem to="/announcements" icon={<IconMega />} label="Announcements" collapsed={false} badge={unreadNews} />
+              <NavItem to="/pois"          icon={<IconPoi />}  label="E-POI chits"          collapsed={false} badge={poiCount} />
               <NavItem to="/resolutions"   icon={<IconDocs />} label="Resolutions"   collapsed={false} />
               <NavItem to="/soddy"         icon={<IconSpark />} label="Soddy AI"     collapsed={false} />
               {role === 'Admin' && <NavItem to="/admin" icon={<IconShield />} label="Admin" collapsed={false} />}
@@ -697,6 +715,10 @@ const AppShell = () => {
               </div>
             )}
             <div style={{ flex:1 }} />
+            <button className="np-toggle" style={{ margin:'0 0 10px' }} role="switch" aria-checked={notifOn} onClick={() => setNotifOn(!notifOn)}>
+              <span><b>Notifications</b><small>{notifOn ? 'Pop-ups and sound on' : 'Off: unread counts only'}</small></span>
+              <span className={`np-switch${notifOn ? ' is-on' : ''}`}><span /></span>
+            </button>
             <div style={{ padding:'0 4px 12px' }}><ThemeSwitch /></div>
             <div style={{ borderTop:'1px solid var(--border)', paddingTop:12 }}>
               <div style={{ display:'flex', alignItems:'center', gap:9, padding:'8px 10px', borderRadius:11 }}>
@@ -713,7 +735,7 @@ const AppShell = () => {
       )}
 
       {/* ═══ MAIN ═══════════════════════════════════════════════════════════════ */}
-      <main style={{ flex:1, height:'100vh', overflowY:'auto', position:'relative', transition:'all 0.22s' }}>
+      <main style={{ flex:1, minWidth:0, height:'100dvh', overflowY:'auto', position:'relative', transition:'all 0.22s' }}>
         <Routes>
           <Route path="/login"        element={<Login />} />
           <Route path="/"              element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
@@ -734,8 +756,8 @@ const AppShell = () => {
           {[
             { to:'/',              icon:<IconHome />, label:'Home' },
             { to:'/chat',          icon:<IconChat />, label:'Chat', badge:unreadCount },
-            { to:'/announcements', icon:<IconMega />, label:'News' },
-            { to:'/pois',          icon:<IconPoi />,  label:'POIs', badge:poiCount },
+            { to:'/announcements', icon:<IconMega />, label:'News', badge:unreadNews },
+            { to:'/pois',          icon:<IconPoi />,  label:'E-POI chits', badge:poiCount },
           ].map(tab => (
             <Link key={tab.to} to={tab.to} className={`tab-item ${location.pathname===tab.to?'active':''}`}>
               {tab.badge ? <span className="tab-badge">{tab.badge > 9 ? '9+' : tab.badge}</span> : null}
@@ -751,19 +773,9 @@ const AppShell = () => {
       )}
 
       {/* ═══ TOASTS ══════════════════════════════════════════════════════════════ */}
-      <div style={{ position:'fixed', bottom:24, right:24, zIndex:3000, display:'flex', flexDirection:'column', gap:10, pointerEvents:'none' }}>
+      <div className="toast-stack" aria-live="polite">
         {toasts.map(t => (
-          <div key={t.id} style={{ pointerEvents:'all' }}>
-            <Toast
-              notif={t}
-              onDismiss={() => dismissToast(t.id)}
-              onGo={() => {
-                setNotifs(p => p.map(n => n.id===t.id ? {...n,read:true} : n));
-                dismissToast(t.id);
-                window.location.href = '/chat';
-              }}
-            />
-          </div>
+          <Toast key={t.room} t={t} onDismiss={() => dismissToast(t.room)} onGo={() => goTo(t.notif)} />
         ))}
       </div>
 

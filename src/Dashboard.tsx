@@ -77,13 +77,13 @@ export default function Dashboard() {
 
   const tiles = isChair
     ? [
-        { label: 'To review', value: toReview, hint: toReview ? 'POIs waiting for you' : 'All caught up', to: '/pois', hot: toReview > 0 },
+        { label: 'To review', value: toReview, hint: toReview ? 'E-POI chits waiting for you' : 'All caught up', to: '/pois', hot: toReview > 0 },
         { label: 'Resolutions', value: uploads ?? '–', hint: 'Uploaded in committee', to: '/resolutions' },
-        { label: 'POIs today', value: pois.filter(p => new Date(p.created_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Dubai' }) === todayIso).length, hint: 'Sent in your committee', to: '/pois' },
+        { label: 'E-POI chits today', value: pois.filter(p => new Date(p.created_at).toLocaleDateString('en-CA', { timeZone: 'Asia/Dubai' }) === todayIso).length, hint: 'Sent in your committee', to: '/pois' },
       ]
     : [
-        { label: 'To answer', value: toAnswer, hint: toAnswer ? 'POIs addressed to you' : 'Nothing waiting', to: '/pois', hot: toAnswer > 0 },
-        { label: 'Answered', value: answered, hint: waiting ? `${waiting} still with the chair` : 'Your POIs with replies', to: '/pois' },
+        { label: 'To answer', value: toAnswer, hint: toAnswer ? 'E-POI chits addressed to you' : 'Nothing waiting', to: '/pois', hot: toAnswer > 0 },
+        { label: 'Answered', value: answered, hint: waiting ? `${waiting} still with the chair` : 'Your E-POI chits with replies', to: '/pois' },
         { label: 'Your uploads', value: uploads ?? '–', hint: 'Resolutions sent to the chair', to: '/resolutions' },
       ];
 
@@ -101,7 +101,7 @@ export default function Dashboard() {
         </div>
         <div className="db-actions">
           <button className="primary-btn" onClick={() => navigate('/chat')}>Open chat <Arrow /></button>
-          <button className="db-ghost" onClick={() => navigate('/pois')}>{isChair ? 'Review POIs' : 'Send a POI'}</button>
+          <button className="db-ghost" onClick={() => navigate('/pois')}>{isChair ? 'Review E-POI chits' : 'Send an E-POI chit'}</button>
         </div>
       </header>
 

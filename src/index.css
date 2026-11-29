@@ -502,4 +502,12 @@ select option {
   .modal { padding: 28px 22px; }
 
   input, textarea, select { padding: 14px 14px; font-size: 16px; } /* 16px prevents iOS zoom */
+
+  /* Phones: never let a text field be under 16px (iOS zooms the page on focus otherwise) */
+  input:not([type="checkbox"]):not([type="radio"]), textarea, select, [contenteditable="true"] { font-size: 16px !important; }
+  .delegation-brand { font-size: clamp(34px, 10vw, 44px); line-height: 1.05; }
+  .page-head__title { font-size: clamp(40px, 12vw, 56px); }
+  .ann-page { height: auto !important; min-height: 100dvh; padding: 20px 16px calc(84px + env(safe-area-inset-bottom)) !important; }
+  button, a, [role="button"] { -webkit-tap-highlight-color: transparent; }
+  html, body { overscroll-behavior-y: none; }
 }

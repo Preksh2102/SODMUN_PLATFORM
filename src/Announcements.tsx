@@ -179,7 +179,7 @@ function PollCard({ poll, authUserId, isAdmin, onChanged }: { poll: any; authUse
 
     const start = () => {
       if (interval) return;
-      interval = setInterval(loadVotes, 3000);
+      interval = setInterval(loadVotes, 10000);
     };
     const stop = () => {
       if (interval) { clearInterval(interval); interval = null; }
@@ -592,7 +592,7 @@ export default function Announcements() {
 
     const start = () => {
       if (interval) return;
-      interval = setInterval(loadPolls, 8000);
+      interval = setInterval(loadPolls, 20000);
     };
     const stop = () => {
       if (interval) { clearInterval(interval); interval = null; }
@@ -677,7 +677,7 @@ export default function Announcements() {
   }
 
   return (
-    <div style={{ height:'100vh', display:'flex', flexDirection:'column', padding:'32px 40px 24px', gap:'20px', boxSizing:'border-box', maxWidth:1080, margin:'0 auto', width:'100%' }}>
+    <div className="ann-page" style={{ height:'100dvh', display:'flex', flexDirection:'column', padding:'32px 40px 24px', gap:'20px', boxSizing:'border-box', maxWidth:1080, margin:'0 auto', width:'100%' }}>
       <div style={{ display:'flex', alignItems:'flex-end', justifyContent:'space-between', gap:16, flexWrap:'wrap' }}>
         <div>
           <h1 className="delegation-brand" style={{ display:'flex', alignItems:'center', gap:10 }}>

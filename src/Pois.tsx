@@ -21,7 +21,7 @@ interface Poi {
   recipient?: { delegation: string | null; role: string } | null;
 }
 
-const POLL_MS = 5000;
+const POLL_MS = 10000;
 
 const toPoi = (r: any): Poi => ({
   ...r,
@@ -104,7 +104,7 @@ export default function Pois() {
     setSending(true);
     const { error } = await supabase.from('pois').insert([{ committee: profile.committee, from_user: profile.id, to_user: to, question: question.trim() }]);
     setSending(false);
-    if (error) return flash('Could not send your POI. Try again.', true);
+    if (error) return flash('Could not send your E-POI chit. Try again.', true);
     setQuestion(''); setTo('');
     flash('Sent. Your chair will review it before it reaches the delegate.');
     setTab('sent');
@@ -123,7 +123,7 @@ export default function Pois() {
       ? { ...p, question_status: approve ? 'approved' : 'rejected' }
       : { ...p, answer_status: approve ? 'approved' : 'rejected' }));
     const { error } = await supabase.rpc('poi_review', { p_id: id, p_stage: stage, p_approve: approve });
-    if (error) flash('That POI changed before your review landed. Refreshed.', true);
+    if (error) flash('That E-POI chit changed before your review landed. Refreshed.', true);
     load();
   };
 
@@ -135,7 +135,7 @@ export default function Pois() {
   const needsAnswer = inbox.filter(p => !p.answer_status || p.answer_status === 'rejected').length;
 
   const tabs = isChair
-    ? [{ id: 'review', label: 'To review', count: queue.length }, { id: 'all', label: 'All POIs', count: pois.length }]
+    ? [{ id: 'review', label: 'To review', count: queue.length }, { id: 'all', label: 'All E-POI chits', count: pois.length }]
     : [{ id: 'inbox', label: 'Received', count: needsAnswer }, { id: 'sent', label: 'Sent', count: 0 }];
 
   const list = isChair ? (tab === 'review' ? queue : pois) : (tab === 'inbox' ? inbox : sent);
@@ -147,7 +147,7 @@ export default function Pois() {
       <header className="page-head">
         <div>
           <p className="page-head__eyebrow">{profile?.committee || '…'} · Points of Information</p>
-          <h1 className="page-head__title">POIs</h1>
+          <h1 className="page-head__title">E-POI chits</h1>
           <p className="page-head__sub">
             {isChair
               ? 'Approve or decline questions and answers before delegates see them.'
@@ -160,7 +160,7 @@ export default function Pois() {
 
       <div className={isChair ? 'poi-grid poi-grid--chair' : 'poi-grid'}>
         {!isChair && (
-          <section className="poi-card poi-compose" aria-label="New POI">
+          <section className="poi-card poi-compose" aria-label="New E-POI chit">
             <label className="poi-to">
               <span>To</span>
               <select value={to} onChange={e => setTo(e.target.value)} aria-label="Delegation">
@@ -194,8 +194,8 @@ export default function Pois() {
           {!loaded && <p className="poi-empty">Loading…</p>}
           {loaded && list.length === 0 && (
             <div className="poi-empty">
-              <strong>{isChair ? (tab === 'review' ? 'All caught up' : 'No POIs yet') : tab === 'inbox' ? 'No questions for you' : 'Nothing sent yet'}</strong>
-              {isChair ? 'New questions and answers appear here as delegates send them.' : tab === 'inbox' ? 'Approved questions to your delegation appear here.' : 'POIs you send appear here with their progress.'}
+              <strong>{isChair ? (tab === 'review' ? 'All caught up' : 'No E-POI chits yet') : tab === 'inbox' ? 'No questions for you' : 'Nothing sent yet'}</strong>
+              {isChair ? 'New questions and answers appear here as delegates send them.' : tab === 'inbox' ? 'Approved questions to your delegation appear here.' : 'E-POI chits you send appear here with their progress.'}
             </div>
           )}
 
@@ -314,5 +314,9 @@ const CSS = `
   @media (max-width: 1100px) {
     .poi-compose__foot > span { font-size:11.5px; }
     .poi-item { padding:16px; }
+  }
+  @media (max-width: 600px) {
+    .poi-compose__foot { flex-direction:column; align-items:stretch; padding:12px 14px; }
+    .poi-compose__foot .primary-btn { width:100%; justify-content:center; }
   }
 `;
