@@ -9,12 +9,24 @@ import { useAuth } from './AuthContext';
 import AuthLayout from './auth-pages/AuthLayout';
 import { formatCode, normalizeCode } from './accessCode';
 
+// Ask the browser to save the email + code (Chrome shows its "Save password?" prompt).
+// Works for the one-tap link too, where nobody submits the form. Never blocks sign-in.
+async function offerToSave(email: string, code: string) {
+  try {
+    const PC = (window as any).PasswordCredential;
+    if (!PC || !navigator.credentials?.store) return;
+    const cred = new PC({ id: email, password: code, name: email });
+    await Promise.race([navigator.credentials.store(cred), new Promise(r => setTimeout(r, 1500))]);
+  } catch { /* unsupported or declined */ }
+}
+
 export default function Login() {
   const { user } = useAuth();
   const [email, setEmail]     = useState('');
   const [code, setCode]       = useState('');
   const [error, setError]     = useState('');
   const [loading, setLoading] = useState(false);
+  const [show, setShow]       = useState(false);
   const autoTried = useRef(false);
 
   const params  = new URLSearchParams(window.location.search);
@@ -33,8 +45,10 @@ export default function Login() {
 
     // Access code first; fall back to the text exactly as typed (regular passwords).
     let result = await supabase.auth.signInWithPassword({ email: cleanEmail, password: normalizeCode(typed) });
+    let saveAs = formatCode(typed);
     if ((result.error || !result.data.user) && typed && typed !== normalizeCode(typed)) {
       result = await supabase.auth.signInWithPassword({ email: cleanEmail, password: typed });
+      saveAs = typed;
     }
     if (result.error || !result.data.user) {
       setError('That email and access code don’t match. Check the code in your invite email, or ask your chair for a new one.');
@@ -42,6 +56,7 @@ export default function Login() {
       return;
     }
 
+    await offerToSave(cleanEmail, saveAs);
     const { data: profile } = await supabase.from('users').select('onboarded, role').eq('id', result.data.user.id).single();
     window.location.href = profile?.role === 'Delegate' && !profile?.onboarded ? '/welcome' : '/';
   };
@@ -78,6 +93,8 @@ export default function Login() {
             <span style={styles.fieldLabel}>Email</span>
             <input
               type="email"
+              name="email"
+              id="email"
               placeholder="you@school.edu"
               value={email}
               onChange={e => setEmail(e.target.value)}
@@ -88,8 +105,11 @@ export default function Login() {
           </label>
           <label style={styles.field}>
             <span style={styles.fieldLabel}>Access code</span>
+            <span style={styles.codeWrap}>
             <input
-              type="text"
+              type={show ? 'text' : 'password'}
+              name="password"
+              id="password"
               placeholder="XXXXX-XXXXX"
               value={code}
               onChange={e => {
@@ -104,6 +124,11 @@ export default function Login() {
               spellCheck={false}
               required
             />
+            <button type="button" onClick={() => setShow(v => !v)} style={styles.showBtn}
+              aria-label={show ? 'Hide access code' : 'Show access code'} aria-pressed={show}>
+              {show ? 'Hide' : 'Show'}
+            </button>
+            </span>
           </label>
 
           {error && <p style={styles.error} role="alert">{error}</p>}
@@ -190,5 +215,11 @@ const styles: Record<string, React.CSSProperties> = {
     fontWeight: 400, marginTop: 20,
   },
   link: { color: 'var(--text-secondary)', textDecoration: 'underline' },
-  codeInput: { fontFamily: 'var(--mono)', fontSize: 16, letterSpacing: '0.12em' },
+  codeInput: { fontFamily: 'var(--mono)', fontSize: 16, letterSpacing: '0.12em', paddingRight: 72 },
+  codeWrap: { position: 'relative' as const, display: 'block' },
+  showBtn: {
+    position: 'absolute' as const, right: 6, top: '50%', transform: 'translateY(-50%)',
+    height: 32, padding: '0 12px', border: 0, borderRadius: 99, background: 'transparent',
+    color: 'var(--text-muted)', fontSize: 12.5, fontFamily: 'var(--sans)', cursor: 'pointer',
+  },
 };
