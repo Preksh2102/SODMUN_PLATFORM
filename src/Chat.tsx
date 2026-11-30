@@ -2,9 +2,9 @@ import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase } from './api';
 import { useAuth } from './AuthContext';
 import { useLocation, useNavigate } from 'react-router-dom';
-import { subscribeToMessagePoll, triggerImmediatePoll, chatOnScreen, getPeople, personFromCache, primePeople, primeBlocNames, markSeen, useNotificationsOn, ANNOUNCEMENTS_ROOM, type LiveMessage } from './live';
+import { subscribeToMessagePoll, triggerImmediatePoll, chatOnScreen, getPeople, personFromCache, primePeople, primeBlocNames, markSeen, useNotificationsOn, ANNOUNCEMENTS_ROOM, REMOVED_TEXT, type LiveMessage, type LiveDeletion } from './live';
 import { useSlowmode, formatWait } from './slowmode';
-import { loadWordFilter, findBannedWord, isBlockedWordError, BLOCKED_MESSAGE } from './wordFilter';
+import { loadWordFilter, censorText } from './wordFilter';
 
 const IconGlobe   = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>;
 const IconLock    = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>;
@@ -12,6 +12,7 @@ const IconSend    = () => <svg width="16" height="16" viewBox="0 0 24 24" fill="
 const IconPlus    = () => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>;
 const IconBell    = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>;
 const IconBellOff = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M13.73 21a2 2 0 0 1-3.46 0"/><path d="M18.63 13A17.89 17.89 0 0 1 18 8"/><path d="M6.26 6.26A5.86 5.86 0 0 0 6 8c0 7-3 9-3 9h14"/><path d="M18 8a6 6 0 0 0-9.33-5"/><line x1="1" y1="1" x2="23" y2="23"/></svg>;
+const IconTrash   = () => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6M14 11v6M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>;
 const IconReply   = () => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><polyline points="9 17 4 12 9 7"/><path d="M20 18v-2a4 4 0 0 0-4-4H4"/></svg>;
 const IconBack    = () => <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round"><polyline points="15 18 9 12 15 6"/></svg>;
 const IconSearch  = () => <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>;
@@ -75,8 +76,9 @@ const Avatar = ({ kind, name, size = 44 }: { kind: string; name: string; size?: 
 );
 
 // Memoised so typing in the composer doesn't redraw every bubble.
-const MessageList = React.memo(function MessageList({ messages, meId, group, onReply, onRetry }: {
+const MessageList = React.memo(function MessageList({ messages, meId, group, onReply, onRetry, onRemove }: {
   messages: any[]; meId?: string; group: boolean; onReply: (m: any) => void; onRetry: (m: any) => void;
+  onRemove?: (m: any) => void;   // chairs and admins only
 }) {
   const items: React.ReactNode[] = [];
   messages.forEach((m, i) => {
@@ -90,25 +92,29 @@ const MessageList = React.memo(function MessageList({ messages, meId, group, onR
     const replied = m.reply_to_message;
     const name = senderName(m.users);
     const pending = m._sending || m._failed;
+    const removed = !!m.deleted_at;
     items.push(
-      <div key={m._key ?? m.id} className={`wa-row ${isMe ? 'me' : 'them'}${continued ? ' cont' : ''}`} onDoubleClick={() => !pending && onReply(m)}>
+      <div key={m._key ?? m.id} className={`wa-row ${isMe ? 'me' : 'them'}${continued ? ' cont' : ''}`} onDoubleClick={() => !pending && !removed && onReply(m)}>
         <div className={`wa-bubble${m._sending ? ' sending' : ''}${m._failed ? ' failed' : ''}`}>
           {group && !isMe && !continued && <span className="wa-name" style={{ color: colorFor(name) }}>{name}</span>}
-          {replied && (
+          {replied && !removed && (
             <div className="wa-quote">
               <span style={{ color: colorFor(senderName(replied.users)) }}>{senderName(replied.users)}</span>
               <p>{replied.content}</p>
             </div>
           )}
-          <span className="wa-text">{m.content}</span>
+          <span className={`wa-text${removed ? ' is-removed' : ''}`}>{removed ? REMOVED_TEXT : m.content}</span>
           <span className="wa-meta">
             {m._failed
               ? <button className="wa-retry" onClick={() => onRetry(m)}>Not sent · Retry</button>
               : <>{formatTime(ts)}{isMe && (m._sending ? <IconClock /> : <IconCheck />)}</>}
           </span>
         </div>
-        {!pending && (
-          <button className="wa-reply" onClick={() => onReply(m)} aria-label="Reply" title="Reply"><IconReply /></button>
+        {!pending && !removed && (
+          <span className="wa-tools">
+            <button className="wa-reply" onClick={() => onReply(m)} aria-label="Reply" title="Reply"><IconReply /></button>
+            {onRemove && <button className="wa-reply wa-remove" onClick={() => onRemove(m)} aria-label="Remove message" title="Remove for everyone"><IconTrash /></button>}
+          </span>
         )}
       </div>
     );
@@ -143,7 +149,6 @@ export default function Chat() {
   const slow = useSlowmode('chat');
   const slowRef = useRef(slow);
   slowRef.current = slow;
-  const [blocked, setBlocked] = useState(false);
   useEffect(() => { loadWordFilter(); }, []);
 
   const scrollRef       = useRef<HTMLDivElement>(null);
@@ -223,6 +228,7 @@ export default function Chat() {
   };
 
   useEffect(() => { if (activeRoom) fetchMessages(activeRoom); }, [activeRoom]);
+  const fetchMessagesRef = useRef<(room: string) => void>(() => {});
 
   // Newest PAGE_SIZE messages; ignores the answer if you've already switched chats.
   const fetchMessages = async (roomId: string) => {
@@ -246,6 +252,8 @@ export default function Chat() {
     finally { if (activeRoomRef.current === roomId) setLoadingRoom(false); }
   };
 
+  fetchMessagesRef.current = fetchMessages;
+
   const decorate = (m: LiveMessage, list: any[]) => {
     const parent = m.reply_to ? list.find(x => x.id === m.reply_to) : null;
     return {
@@ -255,7 +263,8 @@ export default function Chat() {
     };
   };
 
-  const handlePollResults = useCallback(async (incoming: LiveMessage[], lockedRoomsList: string[] | null) => {
+  const handlePollResults = useCallback(async (incoming: LiveMessage[], lockedRoomsList: string[] | null, deletions: LiveDeletion[] = []) => {
+    if (deletions.length) markRemoved(new Set(deletions.map(d => d.message_id)));
     if (lockedRoomsList !== null) {
       setLockedRooms(prev => {
         const next = new Set(lockedRoomsList);
@@ -332,7 +341,8 @@ export default function Chat() {
   });
 
   // Optimistic: the bubble appears at once, ticks as soon as the server confirms.
-  const send = async (content: string, reply: any | null, room: string) => {
+  const send = async (raw: string, reply: any | null, room: string) => {
+    const content = censorText(raw);   // swear words → stars; the server does the same and has the final say
     const tempId = `temp-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
     setMessages(prev => [...prev, {
       id: tempId, _key: tempId, _temp: true, _sending: true,
@@ -347,23 +357,12 @@ export default function Chat() {
 
     const { data, error } = await supabase.from('messages')
       .insert([{ sender_id: authUser?.id, content, recipient_group: room, reply_to: reply?.id ?? null }])
-      .select('id, timestamp').single();
-    if (error && isBlockedWordError(error)) {
-      // Word filter: take the bubble back, put the text back to edit, and say why.
-      slowRef.current.cancel();   // a refused send doesn't count toward slowmode
-      setMessages(prev => prev.filter(m => m.id !== tempId));
-      if (activeRoomRef.current === room) {
-        setInput(prev => prev || content);
-        if (reply) setReplyingTo((prev: any) => prev ?? reply);
-        setBlocked(true);
-      }
-      return;
-    }
+      .select('id, timestamp, content').single();
     if (error && slowRef.current.refused(error)) {
       // Slowmode: take the bubble back and put the text back in the box to send when the wait ends.
       setMessages(prev => prev.filter(m => m.id !== tempId));
       if (activeRoomRef.current === room) {
-        setInput(prev => prev || content);
+        setInput(prev => prev || raw);
         if (reply) setReplyingTo((prev: any) => prev ?? reply);
       }
       return;
@@ -375,8 +374,8 @@ export default function Chat() {
     markSeen(data.id);
     setMessages(prev => prev.some(m => m.id === data.id)
       ? prev.filter(m => m.id !== tempId)
-      : prev.map(m => m.id === tempId ? { ...m, id: data.id, timestamp: data.timestamp, _temp: false, _sending: false } : m));
-    setLastByRoom(prev => new Map(prev).set(room, { id: data.id, content, timestamp: data.timestamp, sender_id: authUser?.id, users: profileRef.current }));
+      : prev.map(m => m.id === tempId ? { ...m, id: data.id, content: data.content ?? content, timestamp: data.timestamp, _temp: false, _sending: false } : m));
+    setLastByRoom(prev => new Map(prev).set(room, { id: data.id, content: data.content ?? content, timestamp: data.timestamp, sender_id: authUser?.id, users: profileRef.current }));
     triggerImmediatePoll();
   };
 
@@ -384,7 +383,6 @@ export default function Chat() {
     e?.preventDefault();
     if (!input.trim() || !activeRoom || isRoomLocked || slow.left > 0) return;
     const content = input.trim();
-    if (findBannedWord(content)) { setBlocked(true); return; }   // text stays in the box to edit
     slow.started();   // countdown starts now; the server corrects it if it disagrees
     const reply = replyingTo;
     setInput('');
@@ -425,6 +423,36 @@ export default function Chat() {
     setUnreadCounts(prev => { const m = new Map(prev); m.delete(id); return m; });
     setReplyingTo(null);
   };
+
+  // Show messages as removed: in the open chat, in cached chats, in reply quotes and in the sidebar preview.
+  const markRemoved = (ids: Set<number>) => {
+    const now = new Date().toISOString();
+    const apply = (list: any[]) => list.map(x =>
+      ids.has(x.id) ? (x.deleted_at ? x : { ...x, content: REMOVED_TEXT, deleted_at: now })
+      : x.reply_to_message && ids.has(x.reply_to_message.id) ? { ...x, reply_to_message: { ...x.reply_to_message, content: REMOVED_TEXT } }
+      : x);
+    setMessages(prev => apply(prev));
+    roomCache.current.forEach((list, room) => roomCache.current.set(room, apply(list)));
+    setLastByRoom(prev => {
+      let next = prev;
+      prev.forEach((m, room) => { if (ids.has(m.id)) { if (next === prev) next = new Map(prev); next.set(room, { ...m, content: REMOVED_TEXT }); } });
+      return next;
+    });
+  };
+
+  const handleRemove = useCallback(async (m: any) => {
+    if (!window.confirm(`Remove this message for everyone?
+
+“${String(m.content).slice(0, 140)}”
+
+It will say “${REMOVED_TEXT}”`)) return;
+    markRemoved(new Set([m.id]));
+    const { error } = await supabase.rpc('delete_message', { p_id: m.id });
+    if (error) {
+      window.alert(`Couldn't remove that message: ${error.message}`);
+      fetchMessagesRef.current(m.recipient_group);
+    }
+  }, []);
 
   const handleReply = useCallback((msg: any) => {
     setReplyingTo(msg);
@@ -549,7 +577,7 @@ export default function Chat() {
           {messages.length === 0 && (
             <div className="wa-empty"><span>{loadingRoom ? 'Loading messages…' : 'No messages yet. Say hello.'}</span></div>
           )}
-          <MessageList messages={messages} meId={authUser?.id} group={activeKind !== 'dm'} onReply={handleReply} onRetry={handleRetry} />
+          <MessageList messages={messages} meId={authUser?.id} group={activeKind !== 'dm'} onReply={handleReply} onRetry={handleRetry} onRemove={isChair ? handleRemove : undefined} />
           <div ref={scrollRef} />
         </div>
 
@@ -573,7 +601,6 @@ export default function Chat() {
                 <button type="button" className="wa-icon" onClick={() => setReplyingTo(null)} aria-label="Cancel reply"><IconClose /></button>
               </div>
             )}
-            {blocked && <div className="wa-blocked" role="alert">{BLOCKED_MESSAGE}</div>}
             {slow.left > 0 && (
               <div className="wa-slow is-waiting" role="status" aria-live="polite">
                 <IconClock /> You can send again in {formatWait(slow.left)}
@@ -588,7 +615,6 @@ export default function Chat() {
                 aria-label={`Message ${activeRoomName}`}
                 onChange={e => {
                   setInput(e.target.value);
-                  if (blocked) setBlocked(false);
                   e.currentTarget.style.height = '';
                   e.currentTarget.style.height = Math.min(e.currentTarget.scrollHeight, 140) + 'px';
                 }}
@@ -726,6 +752,9 @@ const CSS = `
   .wa-quote { margin:2px 0 6px; padding:6px 9px; border-radius:7px; border-left:3px solid currentColor; background:rgba(var(--tint),0.06); color:var(--green-2); }
   .wa-quote span { display:block; font-size:12px; font-weight:600; }
   .wa-quote p { font-size:13px; color:var(--text-muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .wa-tools { display:inline-flex; flex-direction:column; gap:4px; }
+  .wa-remove:hover { color:#EF4444; }
+  .wa-text.is-removed { font-style:italic; color:var(--text-muted); }
   .wa-reply { width:30px; height:30px; border-radius:50%; border:0; background:var(--bg-2); color:var(--text-muted); display:inline-flex; align-items:center; justify-content:center; cursor:pointer; opacity:0; transition:opacity .15s; flex-shrink:0; box-shadow:var(--shadow-sm); }
   .wa-row:hover .wa-reply, .wa-reply:focus-visible { opacity:1; }
   @media (hover: none) { .wa-reply { opacity:.55; } }
@@ -740,7 +769,6 @@ const CSS = `
   .wa-send { width:44px; height:44px; border-radius:50%; border:0; background:var(--green); color:#fff; display:flex; align-items:center; justify-content:center; cursor:pointer; flex-shrink:0; transition:transform .2s, opacity .2s; }
   .wa-send:disabled { opacity:.4; cursor:default; }
   .wa-send__wait { font-family:var(--mono); font-size:12px; font-weight:600; }
-  .wa-blocked { margin:0 4px 8px; padding:8px 12px; border-radius:10px; background:rgba(239,68,68,0.12); color:#EF4444; font-size:12.5px; line-height:1.4; }
   .wa-slow { display:flex; align-items:center; gap:6px; margin:0 4px 6px; font-size:12px; color:var(--text-muted); }
   .wa-slow.is-waiting { color:var(--text-secondary); }
   .wa-send:not(:disabled):active { transform:scale(.92); }
