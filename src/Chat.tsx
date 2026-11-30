@@ -558,11 +558,9 @@ export default function Chat() {
                 <button type="button" className="wa-icon" onClick={() => setReplyingTo(null)} aria-label="Cancel reply"><IconClose /></button>
               </div>
             )}
-            {slow.seconds > 0 && (
-              <div className={`wa-slow${slow.left > 0 ? ' is-waiting' : ''}`} role="status" aria-live="polite">
-                <IconClock /> {slow.left > 0
-                  ? `Slowmode · you can send again in ${formatWait(slow.left)}`
-                  : `Slowmode is on · one message every ${formatWait(slow.seconds)}`}
+            {slow.left > 0 && (
+              <div className="wa-slow is-waiting" role="status" aria-live="polite">
+                <IconClock /> You can send again in {formatWait(slow.left)}
               </div>
             )}
             <div className="wa-composer__row">
@@ -582,7 +580,7 @@ export default function Chat() {
                   if (e.key === 'Escape' && replyingTo) setReplyingTo(null);
                 }}
               />
-              <button type="submit" className="wa-send" disabled={!input.trim() || slow.left > 0} aria-label={slow.left > 0 ? `Slowmode, ${slow.left} seconds left` : 'Send'} onMouseDown={e => e.preventDefault()}>
+              <button type="submit" className="wa-send" disabled={!input.trim() || slow.left > 0} aria-label={slow.left > 0 ? `${slow.left} seconds until you can send` : 'Send'} onMouseDown={e => e.preventDefault()}>
                 {slow.left > 0 ? <span className="wa-send__wait">{formatWait(slow.left)}</span> : <IconSend />}
               </button>
             </div>
