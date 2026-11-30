@@ -107,7 +107,7 @@ export default function Pois() {
     setSending(true);
     const { error } = await supabase.from('pois').insert([{ committee: profile.committee, from_user: profile.id, to_user: to, question: question.trim() }]);
     setSending(false);
-    if (error && askSlow.refused(error)) return flash('Slowmode is on. Your chit is still here; send it when the timer ends.', true);
+    if (error && askSlow.refused(error)) return flash('Please wait a moment before sending another chit. Yours is still here; send it when the timer ends.', true);
     if (error) return flash('Could not send your E-POI chit. Try again.', true);
     askSlow.started();
     setQuestion(''); setTo('');
@@ -120,7 +120,7 @@ export default function Pois() {
   const answer = async (id: number, text: string): Promise<boolean> => {
     if (answerSlow.left > 0) return false;
     const { error } = await supabase.rpc('poi_answer', { p_id: id, p_answer: text.trim() });
-    if (error && answerSlow.refused(error)) { flash('Slowmode is on. Your answer is still here; send it when the timer ends.', true); return false; }
+    if (error && answerSlow.refused(error)) { flash('Please wait a moment before answering again. Your answer is still here; send it when the timer ends.', true); return false; }
     if (error) { flash('Could not send your answer.', true); return false; }
     answerSlow.started();
     flash('Answer sent to the chair for approval.');
@@ -186,8 +186,8 @@ export default function Pois() {
             <div className="poi-compose__foot">
               <span>
                 {askSlow.left > 0
-                  ? `Slowmode · next chit in ${formatWait(askSlow.left)}`
-                  : `Your chair approves it before it’s delivered${askSlow.seconds ? ` · one chit every ${formatWait(askSlow.seconds)}` : ''}`}
+                  ? `You can send another chit in ${formatWait(askSlow.left)}`
+                  : 'Your chair approves it before it’s delivered'}
                 {' · '}{question.length}/1000
               </span>
               <button className="primary-btn" disabled={!to || !question.trim() || sending || askSlow.left > 0} onClick={send}>
