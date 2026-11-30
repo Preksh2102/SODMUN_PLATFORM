@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from './api';
 import { useAuth } from './AuthContext';
+import { useSlowmode, formatWait } from './slowmode';
 
 type Status = 'pending' | 'approved' | 'rejected';
 interface Poi {
@@ -61,6 +62,8 @@ export default function Pois() {
   const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null);
 
   const isChair = !!profile && profile.role !== 'Delegate';
+  const askSlow = useSlowmode('poi');
+  const answerSlow = useSlowmode('poi_answer');
 
   useEffect(() => {
     if (!user) return;
@@ -100,22 +103,29 @@ export default function Pois() {
   const flash = (text: string, error = false) => { setNotice({ text, error }); setTimeout(() => setNotice(null), 3500); };
 
   const send = async () => {
-    if (!to || !question.trim() || !profile) return;
+    if (!to || !question.trim() || !profile || askSlow.left > 0) return;
     setSending(true);
     const { error } = await supabase.from('pois').insert([{ committee: profile.committee, from_user: profile.id, to_user: to, question: question.trim() }]);
     setSending(false);
+    if (error && askSlow.refused(error)) return flash('Slowmode is on. Your chit is still here; send it when the timer ends.', true);
     if (error) return flash('Could not send your E-POI chit. Try again.', true);
+    askSlow.started();
     setQuestion(''); setTo('');
     flash('Sent. Your chair will review it before it reaches the delegate.');
     setTab('sent');
     load();
   };
 
-  const answer = async (id: number, text: string) => {
+  // Resolves true when the answer went through, so the item can clear its draft.
+  const answer = async (id: number, text: string): Promise<boolean> => {
+    if (answerSlow.left > 0) return false;
     const { error } = await supabase.rpc('poi_answer', { p_id: id, p_answer: text.trim() });
-    if (error) return flash('Could not send your answer.', true);
+    if (error && answerSlow.refused(error)) { flash('Slowmode is on. Your answer is still here; send it when the timer ends.', true); return false; }
+    if (error) { flash('Could not send your answer.', true); return false; }
+    answerSlow.started();
     flash('Answer sent to the chair for approval.');
     load();
+    return true;
   };
 
   const review = async (id: number, stage: 'question' | 'answer', approve: boolean) => {
@@ -174,9 +184,14 @@ export default function Pois() {
               onChange={e => setQuestion(e.target.value)}
               onKeyDown={e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter') send(); }} />
             <div className="poi-compose__foot">
-              <span>Your chair approves it before it’s delivered · {question.length}/1000</span>
-              <button className="primary-btn" disabled={!to || !question.trim() || sending} onClick={send}>
-                {sending ? 'Sending…' : 'Send to chair'}
+              <span>
+                {askSlow.left > 0
+                  ? `Slowmode · next chit in ${formatWait(askSlow.left)}`
+                  : `Your chair approves it before it’s delivered${askSlow.seconds ? ` · one chit every ${formatWait(askSlow.seconds)}` : ''}`}
+                {' · '}{question.length}/1000
+              </span>
+              <button className="primary-btn" disabled={!to || !question.trim() || sending || askSlow.left > 0} onClick={send}>
+                {sending ? 'Sending…' : askSlow.left > 0 ? `Wait ${formatWait(askSlow.left)}` : 'Send to chair'}
               </button>
             </div>
           </section>
@@ -203,7 +218,7 @@ export default function Pois() {
             {list.map(p => (
               <PoiItem key={p.id} p={p}
                 viewer={isChair ? 'chair' : p.to_user === me ? 'recipient' : 'asker'}
-                onAnswer={answer} onReview={review} />
+                onAnswer={answer} onReview={review} answerWait={answerSlow.left} />
             ))}
           </ul>
         </section>
@@ -212,9 +227,10 @@ export default function Pois() {
   );
 }
 
-function PoiItem({ p, viewer, onAnswer, onReview }: {
+function PoiItem({ p, viewer, onAnswer, onReview, answerWait }: {
   p: Poi; viewer: 'asker' | 'recipient' | 'chair';
-  onAnswer: (id: number, text: string) => void;
+  onAnswer: (id: number, text: string) => Promise<boolean>;
+  answerWait: number;
   onReview: (id: number, stage: 'question' | 'answer', approve: boolean) => void;
 }) {
   const [draft, setDraft] = useState('');
@@ -259,7 +275,10 @@ function PoiItem({ p, viewer, onAnswer, onReview }: {
         <div className="poi-answer">
           <textarea className="dark-input" rows={3} maxLength={1000} value={draft}
             placeholder="Your answer…" onChange={e => setDraft(e.target.value)} />
-          <button className="primary-btn" disabled={!draft.trim()} onClick={() => { onAnswer(p.id, draft); setDraft(''); }}>Send answer</button>
+          <button className="primary-btn" disabled={!draft.trim() || answerWait > 0}
+            onClick={async () => { if (await onAnswer(p.id, draft)) setDraft(''); }}>
+            {answerWait > 0 ? `Wait ${formatWait(answerWait)}` : 'Send answer'}
+          </button>
         </div>
       )}
 
