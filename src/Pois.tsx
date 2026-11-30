@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import { supabase } from './api';
 import { useAuth } from './AuthContext';
 import { useSlowmode, formatWait } from './slowmode';
+import { loadWordFilter, findBannedWord, isBlockedWordError, BLOCKED_MESSAGE } from './wordFilter';
 
 type Status = 'pending' | 'approved' | 'rejected';
 interface Poi {
@@ -64,6 +65,7 @@ export default function Pois() {
   const isChair = !!profile && profile.role !== 'Delegate';
   const askSlow = useSlowmode('poi');
   const answerSlow = useSlowmode('poi_answer');
+  useEffect(() => { loadWordFilter(); }, []);
 
   useEffect(() => {
     if (!user) return;
@@ -104,9 +106,11 @@ export default function Pois() {
 
   const send = async () => {
     if (!to || !question.trim() || !profile || askSlow.left > 0) return;
+    if (findBannedWord(question)) return flash(BLOCKED_MESSAGE, true);
     setSending(true);
     const { error } = await supabase.from('pois').insert([{ committee: profile.committee, from_user: profile.id, to_user: to, question: question.trim() }]);
     setSending(false);
+    if (error && isBlockedWordError(error)) return flash(BLOCKED_MESSAGE, true);
     if (error && askSlow.refused(error)) return flash('Please wait a moment before sending another chit. Yours is still here; send it when the timer ends.', true);
     if (error) return flash('Could not send your E-POI chit. Try again.', true);
     askSlow.started();
@@ -119,7 +123,9 @@ export default function Pois() {
   // Resolves true when the answer went through, so the item can clear its draft.
   const answer = async (id: number, text: string): Promise<boolean> => {
     if (answerSlow.left > 0) return false;
+    if (findBannedWord(text)) { flash(BLOCKED_MESSAGE, true); return false; }
     const { error } = await supabase.rpc('poi_answer', { p_id: id, p_answer: text.trim() });
+    if (error && isBlockedWordError(error)) { flash(BLOCKED_MESSAGE, true); return false; }
     if (error && answerSlow.refused(error)) { flash('Please wait a moment before answering again. Your answer is still here; send it when the timer ends.', true); return false; }
     if (error) { flash('Could not send your answer.', true); return false; }
     answerSlow.started();

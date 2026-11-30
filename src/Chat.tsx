@@ -4,6 +4,7 @@ import { useAuth } from './AuthContext';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { subscribeToMessagePoll, triggerImmediatePoll, chatOnScreen, getPeople, personFromCache, primePeople, primeBlocNames, markSeen, useNotificationsOn, ANNOUNCEMENTS_ROOM, type LiveMessage } from './live';
 import { useSlowmode, formatWait } from './slowmode';
+import { loadWordFilter, findBannedWord, isBlockedWordError, BLOCKED_MESSAGE } from './wordFilter';
 
 const IconGlobe   = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>;
 const IconLock    = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>;
@@ -142,6 +143,8 @@ export default function Chat() {
   const slow = useSlowmode('chat');
   const slowRef = useRef(slow);
   slowRef.current = slow;
+  const [blocked, setBlocked] = useState(false);
+  useEffect(() => { loadWordFilter(); }, []);
 
   const scrollRef       = useRef<HTMLDivElement>(null);
   const listRef         = useRef<HTMLDivElement>(null);
@@ -345,6 +348,17 @@ export default function Chat() {
     const { data, error } = await supabase.from('messages')
       .insert([{ sender_id: authUser?.id, content, recipient_group: room, reply_to: reply?.id ?? null }])
       .select('id, timestamp').single();
+    if (error && isBlockedWordError(error)) {
+      // Word filter: take the bubble back, put the text back to edit, and say why.
+      slowRef.current.cancel();   // a refused send doesn't count toward slowmode
+      setMessages(prev => prev.filter(m => m.id !== tempId));
+      if (activeRoomRef.current === room) {
+        setInput(prev => prev || content);
+        if (reply) setReplyingTo((prev: any) => prev ?? reply);
+        setBlocked(true);
+      }
+      return;
+    }
     if (error && slowRef.current.refused(error)) {
       // Slowmode: take the bubble back and put the text back in the box to send when the wait ends.
       setMessages(prev => prev.filter(m => m.id !== tempId));
@@ -370,6 +384,7 @@ export default function Chat() {
     e?.preventDefault();
     if (!input.trim() || !activeRoom || isRoomLocked || slow.left > 0) return;
     const content = input.trim();
+    if (findBannedWord(content)) { setBlocked(true); return; }   // text stays in the box to edit
     slow.started();   // countdown starts now; the server corrects it if it disagrees
     const reply = replyingTo;
     setInput('');
@@ -558,6 +573,7 @@ export default function Chat() {
                 <button type="button" className="wa-icon" onClick={() => setReplyingTo(null)} aria-label="Cancel reply"><IconClose /></button>
               </div>
             )}
+            {blocked && <div className="wa-blocked" role="alert">{BLOCKED_MESSAGE}</div>}
             {slow.left > 0 && (
               <div className="wa-slow is-waiting" role="status" aria-live="polite">
                 <IconClock /> You can send again in {formatWait(slow.left)}
@@ -572,6 +588,7 @@ export default function Chat() {
                 aria-label={`Message ${activeRoomName}`}
                 onChange={e => {
                   setInput(e.target.value);
+                  if (blocked) setBlocked(false);
                   e.currentTarget.style.height = '';
                   e.currentTarget.style.height = Math.min(e.currentTarget.scrollHeight, 140) + 'px';
                 }}
@@ -723,6 +740,7 @@ const CSS = `
   .wa-send { width:44px; height:44px; border-radius:50%; border:0; background:var(--green); color:#fff; display:flex; align-items:center; justify-content:center; cursor:pointer; flex-shrink:0; transition:transform .2s, opacity .2s; }
   .wa-send:disabled { opacity:.4; cursor:default; }
   .wa-send__wait { font-family:var(--mono); font-size:12px; font-weight:600; }
+  .wa-blocked { margin:0 4px 8px; padding:8px 12px; border-radius:10px; background:rgba(239,68,68,0.12); color:#EF4444; font-size:12.5px; line-height:1.4; }
   .wa-slow { display:flex; align-items:center; gap:6px; margin:0 4px 6px; font-size:12px; color:var(--text-muted); }
   .wa-slow.is-waiting { color:var(--text-secondary); }
   .wa-send:not(:disabled):active { transform:scale(.92); }
