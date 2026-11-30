@@ -3,6 +3,7 @@ import { supabase } from './api';
 import { useAuth } from './AuthContext';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { subscribeToMessagePoll, triggerImmediatePoll, chatOnScreen, getPeople, personFromCache, primePeople, primeBlocNames, markSeen, useNotificationsOn, ANNOUNCEMENTS_ROOM, type LiveMessage } from './live';
+import { useSlowmode, formatWait } from './slowmode';
 
 const IconGlobe   = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>;
 const IconLock    = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>;
@@ -138,6 +139,9 @@ export default function Chat() {
   const [showJump, setShowJump]             = useState(false);
   const [newBelow, setNewBelow]             = useState(0);
   const [replyingTo, setReplyingTo]         = useState<any | null>(null);
+  const slow = useSlowmode('chat');
+  const slowRef = useRef(slow);
+  slowRef.current = slow;
 
   const scrollRef       = useRef<HTMLDivElement>(null);
   const listRef         = useRef<HTMLDivElement>(null);
@@ -341,6 +345,15 @@ export default function Chat() {
     const { data, error } = await supabase.from('messages')
       .insert([{ sender_id: authUser?.id, content, recipient_group: room, reply_to: reply?.id ?? null }])
       .select('id, timestamp').single();
+    if (error && slowRef.current.refused(error)) {
+      // Slowmode: take the bubble back and put the text back in the box to send when the wait ends.
+      setMessages(prev => prev.filter(m => m.id !== tempId));
+      if (activeRoomRef.current === room) {
+        setInput(prev => prev || content);
+        if (reply) setReplyingTo((prev: any) => prev ?? reply);
+      }
+      return;
+    }
     if (error || !data) {
       setMessages(prev => prev.map(m => m.id === tempId ? { ...m, _sending: false, _failed: true } : m));
       return;
@@ -355,8 +368,9 @@ export default function Chat() {
 
   const sendMessage = (e?: React.FormEvent) => {
     e?.preventDefault();
-    if (!input.trim() || !activeRoom || isRoomLocked) return;
+    if (!input.trim() || !activeRoom || isRoomLocked || slow.left > 0) return;
     const content = input.trim();
+    slow.started();   // countdown starts now; the server corrects it if it disagrees
     const reply = replyingTo;
     setInput('');
     setReplyingTo(null);
@@ -544,6 +558,13 @@ export default function Chat() {
                 <button type="button" className="wa-icon" onClick={() => setReplyingTo(null)} aria-label="Cancel reply"><IconClose /></button>
               </div>
             )}
+            {slow.seconds > 0 && (
+              <div className={`wa-slow${slow.left > 0 ? ' is-waiting' : ''}`} role="status" aria-live="polite">
+                <IconClock /> {slow.left > 0
+                  ? `Slowmode · you can send again in ${formatWait(slow.left)}`
+                  : `Slowmode is on · one message every ${formatWait(slow.seconds)}`}
+              </div>
+            )}
             <div className="wa-composer__row">
               <textarea
                 ref={inputRef}
@@ -561,7 +582,9 @@ export default function Chat() {
                   if (e.key === 'Escape' && replyingTo) setReplyingTo(null);
                 }}
               />
-              <button type="submit" className="wa-send" disabled={!input.trim()} aria-label="Send" onMouseDown={e => e.preventDefault()}><IconSend /></button>
+              <button type="submit" className="wa-send" disabled={!input.trim() || slow.left > 0} aria-label={slow.left > 0 ? `Slowmode, ${slow.left} seconds left` : 'Send'} onMouseDown={e => e.preventDefault()}>
+                {slow.left > 0 ? <span className="wa-send__wait">{formatWait(slow.left)}</span> : <IconSend />}
+              </button>
             </div>
           </form>
         )}
@@ -701,6 +724,9 @@ const CSS = `
   .wa-composer textarea { flex:1; margin:0; min-height:44px; max-height:140px; padding:11px 16px; border-radius:22px !important; border:0 !important; background:var(--bg) !important; resize:none; font-size:15px; line-height:1.4; box-shadow:none !important; }
   .wa-send { width:44px; height:44px; border-radius:50%; border:0; background:var(--green); color:#fff; display:flex; align-items:center; justify-content:center; cursor:pointer; flex-shrink:0; transition:transform .2s, opacity .2s; }
   .wa-send:disabled { opacity:.4; cursor:default; }
+  .wa-send__wait { font-family:var(--mono); font-size:12px; font-weight:600; }
+  .wa-slow { display:flex; align-items:center; gap:6px; margin:0 4px 6px; font-size:12px; color:var(--text-muted); }
+  .wa-slow.is-waiting { color:var(--text-secondary); }
   .wa-send:not(:disabled):active { transform:scale(.92); }
   .wa-replying { display:flex; align-items:center; gap:8px; margin-bottom:8px; }
   .wa-replying .wa-quote { flex:1; min-width:0; margin:0; }
