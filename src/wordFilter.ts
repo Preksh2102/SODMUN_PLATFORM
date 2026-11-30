@@ -1,19 +1,25 @@
-// wordFilter.ts — the client half of the word filter
-// (see supabase/migrations/20261130_word_filter.sql). The database refuses
-// blocked messages; this runs the same check first so the sender gets an
-// instant warning and keeps their text. findBannedWord() mirrors the SQL
-// find_banned_word(); change both together.
+// wordFilter.ts — the client half of the word filter (see
+// supabase/migrations/20261130_word_filter.sql and 20261130_word_filter_stars.sql).
+// The database turns swear words into stars as messages are saved; this does
+// the same so the sender's own bubble shows the starred text straight away.
+// censorText() mirrors the SQL censor_text(); change both together.
 
 import { supabase } from './api';
 
 export type BannedWord = { word: string; mode: 'sub' | 'word'; skeleton: boolean };
-type Lists = { banned: (BannedWord & { skel: string })[]; allowed: Set<string> };
+const skeletonOf = (w: string) => w.replace(/[aeiouy]/g, '');
+export type Lists = { banned: (BannedWord & { skel: string })[]; allowed: Set<string> };
+
+/** Build the matcher's lists from rows (the Admin page uses this to test unsaved edits). */
+export const makeLists = (banned: BannedWord[], allowed: string[]): Lists => ({
+  banned: banned.map(w => ({ ...w, skel: skeletonOf(w.word) })),
+  allowed: new Set(allowed),
+});
 
 const SUFFIXES = ['s', 'es', 'ed', 'd', 'er', 'ers', 'r', 'ing', 'in', 'ng', 'n', 'head', 'face', 'hole', 'wad', 'bag', 'off'];
 const LEET: Record<string, string> = { '0': 'o', '1': 'i', '3': 'e', '4': 'a', '5': 's', '7': 't', '@': 'a', '$': 's', '|': 'i', '!': 'i', '+': 't', '8': 'b', '€': 'e' };
 const CYRILLIC: Record<string, string> = { 'а': 'a', 'е': 'e', 'о': 'o', 'р': 'p', 'с': 'c', 'х': 'x', 'у': 'y', 'к': 'k', 'м': 'm', 'т': 't', 'в': 'b', 'н': 'h', 'і': 'i' };
-const SPLIT = /[\s.,;:?"'()[\]{}<>/\\_~=-]+/;
-const skeletonOf = (w: string) => w.replace(/[aeiouy]/g, '');
+const SPLIT = /([\s.,;:?"'()[\]{}<>/\\_~=-]+)/;   // captured, so split() keeps the separators
 
 let lists: Lists | null = null;
 let loading: Promise<Lists | null> | null = null;
@@ -26,14 +32,14 @@ export function loadWordFilter(): Promise<Lists | null> {
       supabase.from('allowed_words').select('word'),
     ]);
     if (b.error) { loading = null; return null; }   // migration not run yet
-    lists = {
-      banned: ((b.data as BannedWord[]) || []).map(w => ({ ...w, skel: skeletonOf(w.word) })),
-      allowed: new Set(((a.data as { word: string }[]) || []).map(r => r.word)),
-    };
+    lists = makeLists((b.data as BannedWord[]) || [], ((a.data as { word: string }[]) || []).map(r => r.word));
     return lists;
   })();
   return loading;
 }
+
+/** Forget the cached lists and fetch them again (after an admin edits them). */
+export function reloadWordFilter() { loading = null; return loadWordFilter(); }
 
 /** One token of letters a–z → the banned word it matches, or null. */
 export function bannedInToken(t: string, l: Lists): string | null {
@@ -50,29 +56,37 @@ export function bannedInToken(t: string, l: Lists): string | null {
   return null;
 }
 
-/** Whole message → the first banned word found, or null. */
-export function findBannedWord(text: string, l: Lists | null = lists): string | null {
-  if (!l || !text) return null;
-  let s = text.normalize('NFKD').toLowerCase();
-  s = s.replace(/[̀-ͯ​-‍⁠﻿­]/g, '');
-  s = s.replace(/[аеорсхукмтвні]/g, ch => CYRILLIC[ch] ?? ch);
-  let run = '';
-  for (let t of s.split(SPLIT)) {
-    if (/^[0-9]+$/.test(t)) continue;                    // plain numbers: 455 is not a$$
-    t = t.replace(/^!+|!+$/g, '');                       // "fuck!!" but keep "sh!t"
-    t = t.replace(/[0134578@$|!+€]/g, ch => LEET[ch] ?? ch);
-    t = t.replace(/[^a-z]/g, '');                        // f*ck → fck
-    if (!t) continue;
-    if (t.length === 1) { run += t; continue; }          // f u c k → fuck
-    if (run.length >= 2) { const hit = bannedInToken(run, l); if (hit) return hit; }
-    run = '';
-    const hit = bannedInToken(t, l);
-    if (hit) return hit;
-  }
-  return run.length >= 2 ? bannedInToken(run, l) : null;
+/** One raw piece of text between separators → its letters a–z after undoing
+ *  disguises (accents, look-alike letters, f*ck, sh!t, a5s), or '' if none. */
+export function normalizeToken(raw: string): string {
+  let t = raw.normalize('NFKD').toLowerCase();
+  t = t.replace(/[̀-ͯ​-‍⁠﻿­]/g, '');
+  t = t.replace(/[аеорсхукмтвні]/g, ch => CYRILLIC[ch] ?? ch);
+  if (/^[0-9]+$/.test(t)) return '';                   // plain numbers: 455 stays 455
+  t = t.replace(/^!+|!+$/g, '');                       // "fuck!!" but keep "sh!t"
+  t = t.replace(/[0134578@$|!+€]/g, ch => LEET[ch] ?? ch);
+  return t.replace(/[^a-z]/g, '');                     // f*ck → fck
 }
 
-/** True if this error is the server refusing a message for its language. */
-export const isBlockedWordError = (error: any) => /blocked_word/.test(error?.message || '');
-
-export const BLOCKED_MESSAGE = 'This contains language that isn’t allowed on the SODMUN portal. Edit it and try again.';
+/** Whole message → the same message with each banned word turned into stars,
+ *  like "what the ***** hell". Until the lists load it returns the text as is
+ *  (the server stars it anyway). */
+export function censorText(text: string, l: Lists | null = lists): string {
+  if (!l || !text) return text;
+  const parts = text.split(SPLIT);                     // words at even indexes, separators at odd
+  const words = parts.filter((_, i) => i % 2 === 0);
+  const norm = words.map(normalizeToken);
+  const bad = norm.map(() => false);
+  for (let i = 0; i < words.length;) {
+    if (norm[i].length === 1) {                        // single letters in a row: "f u c k" → "fuck"
+      let j = i, acc = '';
+      while (j < words.length && norm[j].length <= 1) acc += norm[j++];
+      if (acc.length >= 2 && bannedInToken(acc, l)) for (let k = i; k < j; k++) if (norm[k]) bad[k] = true;
+      i = j;
+    } else {
+      if (norm[i] && bannedInToken(norm[i], l)) bad[i] = true;
+      i++;
+    }
+  }
+  return parts.map((p, i) => i % 2 === 0 && bad[i / 2] ? '*'.repeat(Array.from(p).length) : p).join('');
+}

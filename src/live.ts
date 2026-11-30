@@ -8,7 +8,8 @@
 //   chat open                    3s
 //   any other page               8s
 //   tab in the background       30s   (and one immediate poll on return)
-// Room locks ride along every 5th tick, or immediately when Chat asks.
+// Room locks and message removals ride along every 5th tick, or immediately
+// when Chat asks.
 
 import { useEffect, useState } from 'react';
 import { supabase } from './api';
@@ -17,7 +18,11 @@ export type LiveMessage = {
   id: number; recipient_group: string; timestamp: string;
   sender_id: string; content: string; reply_to: number | null;
 };
-type Listener = (messages: LiveMessage[], lockedRooms: string[] | null) => void;
+export type LiveDeletion = { message_id: number; recipient_group: string };
+type Listener = (messages: LiveMessage[], lockedRooms: string[] | null, deletions: LiveDeletion[]) => void;
+
+/** What a removed message says, for everyone (set by the delete_message() SQL function). */
+export const REMOVED_TEXT = 'This message was removed by a moderator.';
 
 const BURST_MS = 2000, CHAT_MS = 3000, PAGE_MS = 8000, HIDDEN_MS = 30000;
 const BURST_WINDOW_MS = 20000;   // stay at 2s this long after a send or receive
@@ -26,6 +31,7 @@ const OVERLAP = 25;              // re-read a few ids behind the cursor: catches
 
 const listeners = new Set<Listener>();
 let cursor: number | null = null;
+let delCursor: number | null = null;   // message_deletions.id; null until the table answers
 let timer: ReturnType<typeof setTimeout> | null = null;
 let running = false;
 let inFlight = false;
@@ -59,13 +65,14 @@ async function poll() {
       cursor = data?.[0]?.id ?? 0;
     }
     const withLocks = wantLocks || ++tick % LOCKS_EVERY === 0;
-    const [{ data: rows, error }, locks] = await Promise.all([
+    const [{ data: rows, error }, locks, dels] = await Promise.all([
       supabase.from('messages')
         .select('id, recipient_group, timestamp, sender_id, content, reply_to')
         .gt('id', Math.max(0, (cursor ?? 0) - OVERLAP))
         .order('id', { ascending: true })
         .limit(200),
       withLocks ? supabase.from('room_locks').select('recipient_group') : Promise.resolve(null),
+      withLocks ? pollDeletions() : Promise.resolve([] as LiveDeletion[]),
     ]);
     if (error) throw error;
     const fresh = (rows || []).filter((m: any) => !seen.has(m.id)) as LiveMessage[];
@@ -74,13 +81,28 @@ async function poll() {
     if (fresh.length) lastActivity = Date.now();
     const lockedRooms = locks ? ((locks as any).data || []).map((l: any) => l.recipient_group) : null;
     if (withLocks) wantLocks = false;
-    if (fresh.length || lockedRooms) listeners.forEach(fn => { try { fn(fresh, lockedRooms); } catch (e) { console.error(e); } });
+    if (fresh.length || lockedRooms || dels.length) listeners.forEach(fn => { try { fn(fresh, lockedRooms, dels); } catch (e) { console.error(e); } });
   } catch (e) {
     console.warn('[live] poll failed', e);
   } finally {
     inFlight = false;
     schedule();
   }
+}
+
+// Removals since we last looked. The first call only finds where "now" is:
+// anything removed before that is already in what each page fetched.
+async function pollDeletions(): Promise<LiveDeletion[]> {
+  if (delCursor === null) {
+    const { data, error } = await supabase.from('message_deletions').select('id').order('id', { ascending: false }).limit(1);
+    if (!error) delCursor = data?.[0]?.id ?? 0;   // on error (migration not run) try again next time
+    return [];
+  }
+  const { data, error } = await supabase.from('message_deletions')
+    .select('id, message_id, recipient_group').gt('id', delCursor).order('id', { ascending: true }).limit(200);
+  if (error || !data?.length) return [];
+  delCursor = data[data.length - 1].id;
+  return data as LiveDeletion[];
 }
 
 function remember(id: number) {

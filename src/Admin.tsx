@@ -1,4 +1,4 @@
-// Admin.tsx — admin-only tools: people & roles, access codes, invites.
+// Admin.tsx — admin-only tools: people & roles, access codes, invites, chat filter & slowmode.
 // Everything privileged goes through the access-codes edge function, which
 // checks the caller is an Admin; this page only hides itself from others.
 
@@ -7,6 +7,7 @@ import { Link } from 'react-router-dom';
 import { supabase } from './api';
 import { useAuth } from './AuthContext';
 import { accessCodesAction } from './committeeApi';
+import { censorText, makeLists, reloadWordFilter, type BannedWord } from './wordFilter';
 
 type Person = {
   id: string; email: string; role: string; committee: string; delegation: string | null;
@@ -55,7 +56,7 @@ const toCsv = (rows: (string | number | boolean | undefined)[][]) =>
 export default function Admin() {
   const { user } = useAuth();
   const [me, setMe] = useState<any>(null);
-  const [tab, setTab] = useState<'people' | 'invite' | 'tools'>('people');
+  const [tab, setTab] = useState<'people' | 'invite' | 'filter' | 'tools'>('people');
   const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null);
   const flash = (text: string, error = false) => { setNotice({ text, error }); setTimeout(() => setNotice(null), 5000); };
 
@@ -79,22 +80,23 @@ export default function Admin() {
         <div>
           <p className="page-head__eyebrow">Secretariat · Admin</p>
           <h1 className="page-head__title">Admin</h1>
-          <p className="page-head__sub">People and roles, access codes and invites.</p>
+          <p className="page-head__sub">People and roles, access codes, invites, and the chat filter.</p>
         </div>
       </header>
 
       {notice && <div className={`poi-notice${notice.error ? ' is-error' : ''}`} role="status">{notice.text}</div>}
 
       <div className="ad-tabs" role="tablist">
-        {(['people', 'invite', 'tools'] as const).map(t => (
+        {(['people', 'invite', 'filter', 'tools'] as const).map(t => (
           <button key={t} role="tab" aria-selected={tab === t} className="poi-tab" onClick={() => setTab(t)}>
-            {t === 'people' ? 'People' : t === 'invite' ? 'Invite delegates' : 'Tools'}
+            {t === 'people' ? 'People' : t === 'invite' ? 'Invite delegates' : t === 'filter' ? 'Chat filter & slowmode' : 'Tools'}
           </button>
         ))}
       </div>
 
       {tab === 'people' && <People meId={me?.id} flash={flash} />}
       {tab === 'invite' && <Invite flash={flash} />}
+      {tab === 'filter' && <ChatFilter flash={flash} />}
       {tab === 'tools' && <Tools />}
     </div>
   );
@@ -403,6 +405,186 @@ function Invite({ flash }: { flash: (t: string, e?: boolean) => void }) {
   );
 }
 
+// ── Chat filter & slowmode ────────────────────────────────────────────────
+// Writes go straight to the tables; RLS lets only Admins change them
+// (supabase/migrations/20261130_moderation.sql).
+const SLOW_KINDS = [
+  { kind: 'chat', label: 'Chat messages' },
+  { kind: 'poi', label: 'New E-POI chits' },
+  { kind: 'poi_answer', label: 'E-POI answers' },
+] as const;
+const SLOW_ROLES = ['Delegate', 'Chair', 'Admin'];
+const cleanWord = (w: string) => w.normalize('NFKD').toLowerCase().replace(/[^a-z]/g, '');
+
+function ChatFilter({ flash }: { flash: (t: string, e?: boolean) => void }) {
+  const [slow, setSlow] = useState<Record<string, number> | null>(null);   // "kind|role" → seconds
+  const [savingSlow, setSavingSlow] = useState(false);
+  const [banned, setBanned] = useState<BannedWord[] | null>(null);
+  const [allowed, setAllowed] = useState<string[]>([]);
+  const [missing, setMissing] = useState(false);
+  const [q, setQ] = useState('');
+  const [newWord, setNewWord] = useState('');
+  const [newMode, setNewMode] = useState<'word' | 'sub'>('word');
+  const [newSkel, setNewSkel] = useState(true);
+  const [newAllowed, setNewAllowed] = useState('');
+  const [sample, setSample] = useState('what the fking hell, the delegate of Niger is right');
+
+  const load = async () => {
+    const [sm, b, a] = await Promise.all([
+      supabase.from('slowmode_settings').select('kind, role, seconds'),
+      supabase.from('banned_words').select('word, mode, skeleton').order('word'),
+      supabase.from('allowed_words').select('word').order('word'),
+    ]);
+    if (sm.error || b.error || a.error) { setMissing(true); return; }
+    const rows = (sm.data || []) as { kind: string; role: string; seconds: number }[];
+    const map: Record<string, number> = {};
+    for (const k of SLOW_KINDS) for (const r of SLOW_ROLES)
+      map[`${k.kind}|${r}`] = rows.find(x => x.kind === k.kind && x.role === r)?.seconds
+        ?? rows.find(x => x.kind === k.kind && x.role === '*')?.seconds ?? 0;
+    setSlow(map);
+    setBanned((b.data || []) as BannedWord[]);
+    setAllowed((a.data || []).map((r: any) => r.word));
+  };
+  useEffect(() => { load(); }, []);
+
+  const saveSlow = async () => {
+    if (!slow) return;
+    setSavingSlow(true);
+    const rows = Object.entries(slow).map(([key, seconds]) => {
+      const [kind, role] = key.split('|');
+      return { kind, role, seconds: Math.max(0, Math.min(3600, Math.round(seconds || 0))) };
+    });
+    const { error } = await supabase.from('slowmode_settings').upsert(rows, { onConflict: 'kind,role' });
+    setSavingSlow(false);
+    if (error) return flash(`Couldn't save slowmode: ${error.message}`, true);
+    flash('Slowmode saved. It applies to the next message each person sends.');
+  };
+
+  const addBanned = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const word = cleanWord(newWord);
+    if (!word) return flash('Type a word using letters a–z.', true);
+    if (banned?.some(w => w.word === word)) return flash(`“${word}” is already on the list.`, true);
+    if (newMode === 'sub' && word.length <= 3 &&
+        !window.confirm(`“${word}” is short. In “anywhere inside a word” mode it will also star longer, innocent words that contain it. Add it anyway?`)) return;
+    const row: BannedWord = { word, mode: newMode, skeleton: newSkel };
+    const { error } = await supabase.from('banned_words').insert([row]);
+    if (error) return flash(`Couldn't add “${word}”: ${error.message}`, true);
+    setBanned(prev => [...(prev || []), row].sort((x, y) => x.word.localeCompare(y.word)));
+    setNewWord('');
+    reloadWordFilter();
+    flash(`“${word}” will be starred from now on.`);
+  };
+
+  const removeBanned = async (word: string) => {
+    if (!window.confirm(`Stop starring “${word}”?`)) return;
+    const { error } = await supabase.from('banned_words').delete().eq('word', word);
+    if (error) return flash(`Couldn't remove “${word}”: ${error.message}`, true);
+    setBanned(prev => (prev || []).filter(w => w.word !== word));
+    reloadWordFilter();
+  };
+
+  const addAllowed = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const word = cleanWord(newAllowed);
+    if (!word) return flash('Type a word using letters a–z.', true);
+    if (allowed.includes(word)) return flash(`“${word}” is already allowed.`, true);
+    const { error } = await supabase.from('allowed_words').insert([{ word }]);
+    if (error) return flash(`Couldn't allow “${word}”: ${error.message}`, true);
+    setAllowed(prev => [...prev, word].sort());
+    setNewAllowed('');
+    reloadWordFilter();
+    flash(`“${word}” will never be starred.`);
+  };
+
+  const removeAllowed = async (word: string) => {
+    const { error } = await supabase.from('allowed_words').delete().eq('word', word);
+    if (error) return flash(`Couldn't remove “${word}”: ${error.message}`, true);
+    setAllowed(prev => prev.filter(w => w !== word));
+    reloadWordFilter();
+  };
+
+  const tested = useMemo(() => banned ? censorText(sample, makeLists(banned, allowed)) : sample, [sample, banned, allowed]);
+  const shown = (banned || []).filter(w => !q.trim() || w.word.includes(cleanWord(q)));
+
+  if (missing) return (
+    <div className="poi-empty"><strong>Not set up yet</strong>Run the slowmode, word filter and moderation migrations in Supabase, then reload this page.</div>
+  );
+  if (!slow || !banned) return <p className="poi-empty">Loading…</p>;
+
+  return (
+    <div className="ad-filter">
+      <section className="ad-card ad-tool">
+        <h3>Slowmode</h3>
+        <p>Seconds each person waits between sends. 0 turns it off for that role.</p>
+        <div className="ad-slow">
+          <span />
+          {SLOW_ROLES.map(r => <span key={r} className="ad-slow__head">{r === 'Admin' ? 'Admin / Sec' : r}</span>)}
+          {SLOW_KINDS.map(k => (
+            <div key={k.kind} className="ad-slow__row">
+              <span className="ad-slow__label">{k.label}</span>
+              {SLOW_ROLES.map(r => (
+                <label key={r} className="ad-slow__cell">
+                  <input type="number" min={0} max={3600} value={slow[`${k.kind}|${r}`]}
+                    aria-label={`${k.label}, ${r}, seconds`}
+                    onChange={e => setSlow(prev => ({ ...prev!, [`${k.kind}|${r}`]: Number(e.target.value) }))} />
+                  <small>s</small>
+                </label>
+              ))}
+            </div>
+          ))}
+        </div>
+        <button className="ad-btn ad-btn--primary" disabled={savingSlow} onClick={saveSlow}>{savingSlow ? 'Saving…' : 'Save slowmode'}</button>
+      </section>
+
+      <section className="ad-card ad-tool">
+        <h3>Try the filter</h3>
+        <p>Type a message to see what everyone would see. Uses the lists below, including changes you just made.</p>
+        <textarea rows={3} value={sample} onChange={e => setSample(e.target.value)} aria-label="Message to test" />
+        <div className={`ad-tested${tested !== sample ? ' is-starred' : ''}`}>{tested || ' '}</div>
+      </section>
+
+      <section className="ad-card ad-tool ad-wide">
+        <h3>Starred words <span className="ad-count">{banned.length}</span></h3>
+        <p>These become **** in chat and E-POI chits, including disguised spellings (f*ck, sh!t, fking). Changes apply to the next message sent.</p>
+        <form onSubmit={addBanned} className="ad-addword">
+          <input value={newWord} onChange={e => setNewWord(e.target.value)} placeholder="Add a word" aria-label="Word to star" />
+          <select value={newMode} onChange={e => setNewMode(e.target.value as 'word' | 'sub')} aria-label="Where to match">
+            <option value="word">Whole word (plus endings like -s, -ed, -ing)</option>
+            <option value="sub">Anywhere inside a word</option>
+          </select>
+          <label className="ad-check"><input type="checkbox" checked={newSkel} onChange={e => setNewSkel(e.target.checked)} /> Also without vowels</label>
+          <button className="ad-btn ad-btn--primary" type="submit">Add</button>
+        </form>
+        <input className="ad-search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search the list" aria-label="Search starred words" />
+        <ul className="ad-words">
+          {shown.map(w => (
+            <li key={w.word} title={w.mode === 'sub' ? 'Starred anywhere inside a word' : 'Starred as a whole word'}>
+              <span>{w.word}</span>{w.mode === 'sub' && <em>anywhere</em>}
+              <button onClick={() => removeBanned(w.word)} aria-label={`Stop starring ${w.word}`}>×</button>
+            </li>
+          ))}
+          {!shown.length && <li className="ad-words__none">No matches</li>}
+        </ul>
+      </section>
+
+      <section className="ad-card ad-tool ad-wide">
+        <h3>Never starred <span className="ad-count">{allowed.length}</span></h3>
+        <p>Real words a rule would otherwise catch, like Shiite or Scunthorpe. Add one here if the filter stars something it shouldn't.</p>
+        <form onSubmit={addAllowed} className="ad-addword">
+          <input value={newAllowed} onChange={e => setNewAllowed(e.target.value)} placeholder="Add a word" aria-label="Word to allow" />
+          <button className="ad-btn ad-btn--primary" type="submit">Allow</button>
+        </form>
+        <ul className="ad-words">
+          {allowed.map(w => (
+            <li key={w}><span>{w}</span><button onClick={() => removeAllowed(w)} aria-label={`Stop allowing ${w}`}>×</button></li>
+          ))}
+        </ul>
+      </section>
+    </div>
+  );
+}
+
 // ── Tools ─────────────────────────────────────────────────────────────────
 function Tools() {
   return (
@@ -478,6 +660,29 @@ const CSS = `
   .ad-bar i { display:block; height:100%; background:var(--green); transition:width .3s; }
   .ad-warn { color:#F59E0B !important; }
 
+  .ad-filter { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:16px; align-items:start; }
+  .ad-wide { grid-column:1 / -1; }
+  .ad-count { font-family:var(--mono); font-size:11px; padding:1px 8px; border-radius:99px; background:rgba(var(--tint),0.06); color:var(--text-muted); margin-left:6px; vertical-align:middle; }
+  .ad-tool .ad-btn { align-self:flex-start; }
+  .ad-tool textarea { margin:0; resize:vertical; }
+  .ad-slow { display:grid; grid-template-columns:minmax(120px, 1.4fr) repeat(3, minmax(70px, 1fr)); gap:8px 10px; align-items:center; }
+  .ad-slow__row { display:contents; }
+  .ad-slow__head { font-size:11.5px; letter-spacing:.06em; text-transform:uppercase; color:var(--text-muted); }
+  .ad-slow__label { font-size:13.5px; color:var(--text-primary); }
+  .ad-slow__cell { display:flex; align-items:center; gap:4px; }
+  .ad-slow__cell input { margin:0; width:100%; min-width:0; height:36px; padding:0 8px; font-family:var(--mono); font-size:13px; }
+  .ad-slow__cell small { color:var(--text-muted); font-size:12px; }
+  .ad-tested { padding:10px 12px; border-radius:10px; background:rgba(var(--tint),0.04); font-size:14px; line-height:1.5; color:var(--text-secondary); white-space:pre-wrap; word-break:break-word; }
+  .ad-tested.is-starred { border-left:2px solid var(--green); }
+  .ad-addword { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .ad-tool .ad-addword input { flex:1 1 160px; margin:0; }
+  .ad-addword select { margin:0; flex:0 1 auto; width:auto; }
+  .ad-words { list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:6px; max-height:280px; overflow:auto; }
+  .ad-words li { display:inline-flex; align-items:center; gap:6px; height:30px; padding:0 6px 0 12px; border-radius:99px; background:rgba(var(--tint),0.06); font-family:var(--mono); font-size:12.5px; color:var(--text-secondary); }
+  .ad-words li em { font-style:normal; font-family:var(--sans); font-size:10.5px; color:var(--text-muted); }
+  .ad-words li button { width:20px; height:20px; border-radius:50%; border:0; background:transparent; color:var(--text-muted); cursor:pointer; font-size:15px; line-height:1; }
+  .ad-words li button:hover { background:rgba(239,68,68,0.15); color:#EF4444; }
+  .ad-words__none { background:none !important; font-family:var(--sans) !important; color:var(--text-muted) !important; }
   .ad-tools { display:grid; grid-template-columns:repeat(2, minmax(0,1fr)); gap:16px; }
   .ad-tool { padding:20px; display:flex; flex-direction:column; gap:10px; }
   .ad-tool h3 { font-family:var(--sans); font-size:15px; font-weight:500; color:var(--text-primary); }
@@ -491,6 +696,6 @@ const CSS = `
     .ad-stats { grid-template-columns:repeat(2, minmax(0,1fr)); }
     .ad-people li { grid-template-columns:1fr; }
     .ad-actions { justify-content:flex-start; }
-    .ad-map, .ad-tools { grid-template-columns:1fr; }
+    .ad-map, .ad-tools, .ad-filter { grid-template-columns:1fr; }
   }
 `;

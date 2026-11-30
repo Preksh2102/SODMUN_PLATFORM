@@ -70,13 +70,7 @@ export function useSlowmode(kind: SlowmodeKind) {
     return true;
   }, [kind]);
 
-  /** Undo started() when a send was refused for some other reason. */
-  const cancel = useCallback(() => {
-    const cur = state.get(kind);
-    if (cur) { state.set(kind, { ...cur, until: 0 }); notify(); }
-  }, [kind]);
-
-  return { seconds: s?.seconds ?? 0, left, started, refused, cancel };
+  return { seconds: s?.seconds ?? 0, left, started, refused };
 }
 
 /** "45s" or "1:05". */
