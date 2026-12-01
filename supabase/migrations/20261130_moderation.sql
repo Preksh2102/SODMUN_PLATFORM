@@ -12,7 +12,9 @@ $$ select coalesce((select role = 'Admin' from public.users where id = auth.uid(
 -- is replaced for everyone. The original text is kept in
 -- message_removed_content, which only admins can read, in case it's needed later.
 alter table public.messages add column if not exists deleted_at timestamptz;
-alter table public.messages add column if not exists deleted_by uuid references public.users(id) on delete set null;
+-- Plain uuid, no foreign key: a second messages→users link makes the app's
+-- users(...) embeds ambiguous (PostgREST error PGRST201) and chat stops loading.
+alter table public.messages add column if not exists deleted_by uuid;
 
 -- Every removal, in order, so open chats can catch up without reloading.
 create table if not exists public.message_deletions (
