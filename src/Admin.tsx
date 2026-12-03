@@ -104,7 +104,7 @@ export default function Admin() {
       </div>
 
       {tab === 'people' && <People meId={me?.id} flash={flash} />}
-      {tab === 'invite' && <Invite flash={flash} />}
+      {tab === 'invite' && <><AddOne flash={flash} /><Invite flash={flash} /></>}
       {tab === 'filter' && <ChatFilter flash={flash} />}
       {tab === 'tools' && <Tools />}
     </div>
@@ -311,6 +311,83 @@ function EditPerson({ person, committees, isSelf, onClose, onSaved, onRemoved, o
         {!isSelf && <button className="ad-remove" disabled={saving} onClick={remove}>Remove from the platform</button>}
       </div>
     </div>
+  );
+}
+
+// ── Add one person (a chair, a judge, a Sec member, a late delegate) ────────
+function AddOne({ flash }: { flash: (t: string, e?: boolean) => void }) {
+  const committeeList = useCommittees();
+  const blank = { email: '', name: '', role: 'Chair', position: 'Head Chair', committee: '', delegation: '' };
+  const [f, setF] = useState(blank);
+  const [send, setSend] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [shown, setShown] = useState<{ email: string; code: string } | null>(null);
+  const set = (k: keyof typeof blank) => (e: any) => setF(v => ({ ...v, [k]: e.target.value }));
+  const isDelegate = f.role === 'Delegate';
+  const valid = /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(f.email.trim()) && !!f.committee;
+
+  const add = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!valid) return;
+    setBusy(true);
+    try {
+      const person = { email: f.email.trim(), name: f.name, role: f.role, committee: f.committee,
+        position: isDelegate ? '' : f.position, delegation: isDelegate ? f.delegation : '' };
+      const r = (await accessCodesAction<{ results: Result[] }>('issue', { people: [person], send })).results[0];
+      if (!r || r.status === 'error') throw new Error(r?.error || 'Could not add them.');
+      const who = f.name.trim() || f.email.trim();
+      if (send && r.emailed) flash(`${who} ${r.status === 'created' ? 'added' : 'updated'} and emailed their code.`);
+      else if (send) { flash(`${who} saved, but the email failed: ${r.error}. Showing the code instead.`, true); setShown({ email: r.email, code: r.code! }); }
+      else flash(`${who} ${r.status === 'created' ? 'added' : 'updated'}. No email sent; use “Email code” on the People tab when you’re ready.`);
+      setF(v => ({ ...blank, role: v.role, position: v.position, committee: v.committee }));
+    } catch (err: any) { flash(err.message, true); }
+    setBusy(false);
+  };
+
+  return (
+    <section className="ad-card ad-addone">
+      <h3>Add one person</h3>
+      <p>For chairs, judges and the Secretariat, or a late delegate. Already on the platform? Their details are updated and they get a new code.</p>
+      <form onSubmit={add}>
+        <div className="ad-grid">
+          <label className="poi-field"><span>Email</span><input className="dark-input" type="email" value={f.email} onChange={set('email')} placeholder="name@example.com" required /></label>
+          <label className="poi-field"><span>Name</span><input className="dark-input" value={f.name} onChange={set('name')} placeholder="Full name" /></label>
+          <label className="poi-field"><span>Role</span>
+            <select className="dark-input" value={f.role} onChange={set('role')}>{ROLES.map(r => <option key={r} value={r}>{r}</option>)}</select>
+          </label>
+          <label className="poi-field"><span>Committee</span>
+            <select className="dark-input" value={f.committee} onChange={set('committee')} required>
+              <option value="">Choose…</option>
+              {committeeList.map(c => <option key={c.code} value={c.code}>{c.code === c.name ? c.name : `${c.code} · ${c.name}`}</option>)}
+            </select>
+          </label>
+          {isDelegate ? (
+            <label className="poi-field"><span>Delegation</span><input className="dark-input" value={f.delegation} onChange={set('delegation')} placeholder="e.g. Germany" /></label>
+          ) : (
+            <label className="poi-field"><span>Position</span>
+              <input className="dark-input" list="ad-positions-add" value={f.position} onChange={set('position')} placeholder="Head Chair, Co Chair, Judge…" />
+              <datalist id="ad-positions-add">{POSITIONS.map(p => <option key={p} value={p} />)}</datalist>
+            </label>
+          )}
+        </div>
+        <label className="ad-check"><input type="checkbox" checked={send} onChange={e => setSend(e.target.checked)} /> Email them their access code now</label>
+        <button className="primary-btn" disabled={busy || !valid}>{busy ? 'Adding…' : send ? 'Add and email' : 'Add'}</button>
+      </form>
+
+      {shown && (
+        <div className="overlay" onClick={() => setShown(null)}>
+          <div className="modal da-modal" onClick={e => e.stopPropagation()} role="dialog" aria-label="Access code">
+            <h2>Their access code</h2>
+            <p className="da-modal__sub">They sign in with <strong>{shown.email}</strong> and this code. It’s only shown now.</p>
+            <div className="da-code">{shown.code}</div>
+            <div className="da-modal__actions">
+              <button className="primary-btn" onClick={() => navigator.clipboard.writeText(shown.code).catch(() => {})}>Copy code</button>
+              <button className="logout-btn" style={{ marginTop: 0, height: 44 }} onClick={() => setShown(null)}>Done</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -704,6 +781,11 @@ const CSS = `
   .ad-btn--primary { background:var(--green); color:#fff; box-shadow:none; }
   .ad-edit { max-width:440px; display:flex; flex-direction:column; gap:4px; }
   .ad-two { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .ad-addone { padding:20px; margin-bottom:16px; display:flex; flex-direction:column; gap:8px; }
+  .ad-addone h3 { font-family:var(--sans); font-size:15px; font-weight:500; color:var(--text-primary); }
+  .ad-addone > p { font-size:13.5px; color:var(--text-muted); }
+  .ad-addone form { display:flex; flex-direction:column; gap:10px; align-items:flex-start; }
+  .ad-grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(200px, 1fr)); gap:10px; width:100%; }
   .ad-select { height:30px !important; padding:0 30px 0 12px !important; margin:0 !important; border-radius:99px !important; font-size:12.5px !important; width:auto !important; }
   .ad-remove { margin-top:14px; align-self:center; border:0; background:none; color:#EF4444; font:500 13px var(--sans); cursor:pointer; padding:6px 10px; border-radius:8px; }
   .ad-remove:hover { background:rgba(239,68,68,.08); }
