@@ -1,5 +1,6 @@
-// ResolutionUploads.tsx — upload a resolution file; chairs see the committee's.
-// Files go to the private "resolutions" bucket at <committee>/<user id>/<file>.
+// ResolutionUploads.tsx — hand in a resolution/directive as a Word file (.docx)
+// or a Google Docs link; chairs see the committee's. Files go to the private
+// "resolutions" bucket at <committee>/<user id>/<file>; links are stored as doc_url.
 
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from './api';
@@ -8,8 +9,9 @@ import { useDocTerms } from './committees';
 
 const BUCKET = 'resolutions';
 const MAX_BYTES = 10 * 1024 * 1024;
-const ACCEPT = '.pdf,.doc,.docx,application/pdf,application/msword,application/vnd.openxmlformats-officedocument.wordprocessingml.document';
-const OK_EXT = /\.(pdf|docx?)$/i;
+const ACCEPT = '.docx,application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const OK_EXT = /\.docx$/i;
+const DOCS_URL = /^https:\/\/docs\.google\.com\/document\/(u\/\d+\/)?d\/[\w-]{20,}/;
 
 const fmtSize = (n: number) => n < 1024 * 1024 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / 1024 / 1024).toFixed(1)} MB`;
 const fmtWhen = (ts: string) => new Date(ts).toLocaleString(undefined, { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
@@ -21,7 +23,9 @@ export default function ResolutionUploads() {
   const docs = useDocTerms(profile?.committee);
   const [rows, setRows] = useState<any[]>([]);
   const [loaded, setLoaded] = useState(false);
+  const [mode, setMode] = useState<'file' | 'link'>('file');
   const [file, setFile] = useState<File | null>(null);
+  const [url, setUrl] = useState('');
   const [title, setTitle] = useState('');
   const [busy, setBusy] = useState(false);
   const [drag, setDrag] = useState(false);
@@ -50,13 +54,30 @@ export default function ResolutionUploads() {
 
   const pick = (f: File | undefined | null) => {
     if (!f) return;
-    if (!OK_EXT.test(f.name)) return flash('Upload a PDF or Word document (.pdf, .doc, .docx).', true);
-    if (f.size > MAX_BYTES) return flash('That file is over 10 MB. Export a smaller PDF and try again.', true);
+    if (!OK_EXT.test(f.name)) return flash('Upload a Word document (.docx). Using Google Docs? Switch to “Google Docs link”.', true);
+    if (f.size > MAX_BYTES) return flash('That file is over 10 MB. Remove large images and try again.', true);
     setFile(f);
     if (!title.trim()) setTitle(titleFrom(f.name));
   };
 
+  const linkOk = DOCS_URL.test(url.trim());
+  const ready = !!title.trim() && (mode === 'file' ? !!file : linkOk);
+
+  const submitLink = async () => {
+    if (!linkOk || !title.trim() || !profile) return;
+    setBusy(true);
+    const { error } = await supabase.from('resolution_uploads').insert([{
+      committee: profile.committee, uploaded_by: profile.id, title: title.trim(), doc_url: url.trim(),
+    }]);
+    setBusy(false);
+    if (error) return flash('Could not save that link. Check it’s a Google Docs link and try again.', true);
+    setUrl(''); setTitle('');
+    flash(isChair ? 'Link saved.' : 'Link sent. Your chair can now open it.');
+    load();
+  };
+
   const upload = async () => {
+    if (mode === 'link') return submitLink();
     if (!file || !title.trim() || !profile) return;
     setBusy(true);
     const safe = file.name.replace(/[^\w.\- ]+/g, '').replace(/\s+/g, '-');
@@ -79,6 +100,7 @@ export default function ResolutionUploads() {
   };
 
   const download = async (r: any) => {
+    if (r.doc_url) { window.open(r.doc_url, '_blank', 'noopener'); return; }
     const { data, error } = await supabase.storage.from(BUCKET).createSignedUrl(r.file_path, 60, { download: r.file_name });
     if (error || !data?.signedUrl) return flash('Could not open that file.', true);
     window.open(data.signedUrl, '_blank', 'noopener');
@@ -87,7 +109,7 @@ export default function ResolutionUploads() {
   const remove = async (r: any) => {
     if (!window.confirm(`Delete “${r.title}”? This cannot be undone.`)) return;
     setRows(prev => prev.filter(x => x.id !== r.id));
-    await supabase.storage.from(BUCKET).remove([r.file_path]);
+    if (r.file_path) await supabase.storage.from(BUCKET).remove([r.file_path]);
     await supabase.from('resolution_uploads').delete().eq('id', r.id);
     load();
   };
@@ -100,7 +122,7 @@ export default function ResolutionUploads() {
           <p className="page-head__eyebrow">{profile?.committee || '…'} · {docs.Many}</p>
           <h1 className="page-head__title">{docs.Many}</h1>
           <p className="page-head__sub">
-            {isChair ? `Every ${docs.one} uploaded in your committee, newest first.` : docs.directive ? 'Upload your directive as a PDF or Word file. Your chair sees it straight away.' : 'Upload your bloc’s resolution as a PDF or Word file. Your chair sees it straight away.'}
+            {isChair ? `Every ${docs.one} uploaded in your committee, newest first.` : docs.directive ? 'Hand in your directive as a Word file or a Google Docs link. Your chair sees it straight away.' : 'Hand in your bloc’s resolution as a Word file or a Google Docs link. Your chair sees it straight away.'}
           </p>
         </div>
       </header>
@@ -109,6 +131,11 @@ export default function ResolutionUploads() {
 
       <div className="ru-grid">
         <section className="ru-card ru-upload">
+          <div className="ru-mode" role="tablist" aria-label="How to hand it in">
+            <button role="tab" aria-selected={mode === 'file'} className={mode === 'file' ? 'is-on' : ''} onClick={() => setMode('file')}>Word file (.docx)</button>
+            <button role="tab" aria-selected={mode === 'link'} className={mode === 'link' ? 'is-on' : ''} onClick={() => setMode('link')}>Google Docs link</button>
+          </div>
+          {mode === 'file' ? (
           <div
             className={`ru-drop${drag ? ' is-drag' : ''}${file ? ' has-file' : ''}`}
             onClick={() => inputRef.current?.click()}
@@ -125,15 +152,24 @@ export default function ResolutionUploads() {
             </span>
             {file
               ? <><strong>{file.name}</strong><span>{fmtSize(file.size)} · click to choose another</span></>
-              : <><strong>Drop your {docs.one} here</strong><span>or click to choose · PDF or Word · up to 10 MB</span></>}
+              : <><strong>Drop your {docs.one} here</strong><span>or click to choose · Word (.docx) · up to 10 MB</span></>}
           </div>
+          ) : (
+          <label className="poi-field">
+            <span>Google Docs link</span>
+            <input className="dark-input" type="url" inputMode="url" value={url} onChange={e => setUrl(e.target.value)} placeholder="https://docs.google.com/document/d/…" />
+            <small className={`ru-hint${url.trim() && !linkOk ? ' is-bad' : ''}`}>
+              {url.trim() && !linkOk ? 'That doesn’t look like a Google Docs link. Copy it from Share → Copy link.' : 'In Google Docs, set Share → General access to “Anyone with the link” so your chair can open it.'}
+            </small>
+          </label>
+          )}
 
           <label className="poi-field">
             <span>Title</span>
             <input className="dark-input" value={title} maxLength={200} placeholder={docs.directive ? 'e.g. Directive: Secure the launch site' : 'e.g. Draft resolution 1.1'} onChange={e => setTitle(e.target.value)} />
           </label>
-          <button className="primary-btn ru-submit" disabled={!file || !title.trim() || busy} onClick={upload}>
-            {busy ? 'Uploading…' : `Upload ${docs.one}`}
+          <button className="primary-btn ru-submit" disabled={!ready || busy} onClick={upload}>
+            {busy ? (mode === 'link' ? 'Saving…' : 'Uploading…') : mode === 'link' ? `Send ${docs.one} link` : `Upload ${docs.one}`}
           </button>
         </section>
 
@@ -149,13 +185,13 @@ export default function ResolutionUploads() {
           <ul className="ru-rows">
             {rows.map(r => (
               <li key={r.id} className="ru-row">
-                <span className="ru-row__icon" aria-hidden="true">{/\.pdf$/i.test(r.file_name) ? 'PDF' : 'DOC'}</span>
+                <span className={`ru-row__icon${r.doc_url ? ' is-link' : ''}`} aria-hidden="true">{r.doc_url ? 'DOCS' : /\.pdf$/i.test(r.file_name || '') ? 'PDF' : 'DOC'}</span>
                 <span className="ru-row__main">
                   <strong>{r.title}</strong>
-                  <span>{isChair && `${r.uploader?.delegation || r.uploader?.role || 'Delegate'} · `}{fmtWhen(r.created_at)} · {fmtSize(r.file_size)}</span>
+                  <span>{isChair && `${r.uploader?.delegation || r.uploader?.role || 'Delegate'} · `}{fmtWhen(r.created_at)} · {r.doc_url ? 'Google Docs' : fmtSize(r.file_size)}</span>
                 </span>
                 <span className="ru-row__actions">
-                  <button className="poi-ghost ru-btn" onClick={() => download(r)}>Download</button>
+                  <button className="poi-ghost ru-btn" onClick={() => download(r)}>{r.doc_url ? 'Open' : 'Download'}</button>
                   {r.uploaded_by === profile?.id && <button className="poi-ghost ru-btn" onClick={() => remove(r)} aria-label={`Delete ${r.title}`}>Delete</button>}
                 </span>
               </li>
@@ -168,6 +204,12 @@ export default function ResolutionUploads() {
 }
 
 const CSS = `
+  .ru-mode { display:grid; grid-template-columns:1fr 1fr; gap:4px; padding:4px; border-radius:99px; background:rgba(var(--tint),0.06); }
+  .ru-mode button { height:34px; border:0; border-radius:99px; background:transparent; color:var(--text-muted); font:500 13px var(--sans); cursor:pointer; }
+  .ru-mode button.is-on { background:var(--bg-2); color:var(--text-primary); box-shadow:var(--shadow-sm); }
+  .ru-hint { font-size:12px; color:var(--text-muted); line-height:1.45; }
+  .ru-hint.is-bad { color:#EF4444; }
+  .ru-row__icon.is-link { color:#4C8BF5; }
   .ru-grid { display:grid; grid-template-columns:minmax(300px, 380px) minmax(0, 1fr); gap:20px; align-items:start; }
   .ru-card { border:1px solid var(--border); background:var(--bg-surface); border-radius:16px; min-width:0; }
   .ru-upload { padding:22px; display:flex; flex-direction:column; gap:16px; position:sticky; top:24px; }
