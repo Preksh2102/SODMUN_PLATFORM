@@ -13,6 +13,7 @@
 
 import { useEffect, useState } from 'react';
 import { supabase } from './api';
+import { nameWithRole } from './people';
 
 export type LiveMessage = {
   id: number; recipient_group: string; timestamp: string;
@@ -150,7 +151,7 @@ export function chatOnScreen(): () => void {
 }
 
 // ── People & bloc names, fetched once and shared ───────────────────────────
-export type Person = { id: string; role: string; delegation: string | null; committee: string };
+export type Person = { id: string; role: string; delegation: string | null; committee: string; full_name?: string | null; position?: string | null };
 const people = new Map<string, Person>();
 const blocNames = new Map<string, string>();
 
@@ -160,7 +161,7 @@ export function personFromCache(id: string) { return people.get(id); }
 export async function getPeople(ids: string[]): Promise<Map<string, Person>> {
   const missing = Array.from(new Set(ids)).filter(id => id && !people.has(id));
   if (missing.length) {
-    const { data } = await supabase.from('users').select('id, role, delegation, committee').in('id', missing);
+    const { data } = await supabase.from('users').select('id, role, delegation, committee, full_name, position').in('id', missing);
     primePeople((data || []) as Person[]);
   }
   return people;
@@ -176,8 +177,7 @@ export async function getBlocName(room: string): Promise<string> {
 }
 export function primeBlocNames(blocs: { id: number; name: string }[]) { blocs.forEach(b => blocNames.set(`bloc_${b.id}`, b.name)); }
 
-export const displayName = (p?: Partial<Person> | null) =>
-  !p ? 'Someone' : p.role === 'Delegate' ? (p.delegation || 'Delegate') : `${p.role}${p.delegation ? ' · ' + p.delegation : ''}`;
+export const displayName = (p?: Partial<Person> | null) => nameWithRole(p as any);
 
 // ── Notification preference (toasts + sound), shared by every page ─────────
 const PREF_KEY = 'sodmun_notifications';

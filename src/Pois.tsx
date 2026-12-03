@@ -29,7 +29,7 @@ const toPoi = (r: any): Poi => ({
   asker: { delegation: r.asker_delegation, role: r.asker_role },
   recipient: { delegation: r.recipient_delegation, role: r.recipient_role },
 });
-const nameOf = (u?: { delegation: string | null; role: string } | null) => u?.delegation || u?.role || 'Delegate';
+const nameOf = (u?: { delegation: string | null; role: string } | null) => u?.delegation || (u?.role && u.role !== 'Delegate' ? 'Chair' : 'Delegate');
 const timeAgo = (ts: string) => {
   const s = Math.max(0, Math.floor((Date.now() - new Date(ts).getTime()) / 1000));
   if (s < 60) return 'just now';

@@ -16,6 +16,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { supabase } from './api';
 import { useAuth } from './AuthContext';
+import { isAdminRole, nameWithRole } from './people';
 import {
   subscribeToMessagePoll, triggerImmediatePoll,
   createPoll, closePoll, deletePoll, getPolls, getPollVotes, castVote, removeVote, type PollOption,
@@ -544,7 +545,7 @@ export default function Announcements() {
       const { data: userData } = await supabase.from('users').select('*').eq('id', authUser.id).single();
       if (userData) {
         setProfile(userData);
-        setIsAdmin(userData.role === 'Admin');
+        setIsAdmin(isAdminRole(userData.role));
       }
       await Promise.all([loadAnnouncements(), loadPolls()]);
       setLoading(false);
@@ -754,7 +755,7 @@ export default function Announcements() {
                     <IconMegaphone />
                   </div>
                   <span style={{ fontSize:12, fontWeight:500, color:'var(--text-primary)' }}>
-                    {a.users?.role === 'Admin' ? 'Admin' : (a.users?.delegation || a.users?.role || 'Organizer')}
+                    {isAdminRole(a.users?.role) ? (a.users?.full_name || 'Secretariat') : nameWithRole(a.users)}
                   </span>
                 </div>
                 <div style={{ display:'flex', alignItems:'center', gap:10 }}>

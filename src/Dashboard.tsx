@@ -7,6 +7,7 @@ import { supabase } from './api';
 import { useAuth } from './AuthContext';
 import { DAYS, VENUE } from './Schedule';
 import DelegateAccess from './DelegateAccess';
+import { displayName, roleLabel, nameWithRole } from './people';
 
 const ANNOUNCEMENTS_ROOM = '__announcements__';
 const START = new Date('2026-12-11T08:00:00+04:00');
@@ -21,7 +22,7 @@ const ago = (ts?: string) => {
   if (s < 86400) return `${Math.floor(s / 3600)}h`;
   return `${Math.floor(s / 86400)}d`;
 };
-const who = (u: any) => u?.role === 'Delegate' ? (u?.delegation || 'Delegate') : (u?.role || 'Someone');
+const who = (u: any) => nameWithRole(u);
 
 const Arrow = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><line x1="5" y1="12" x2="19" y2="12"/><polyline points="12 5 19 12 12 19"/></svg>;
 
@@ -93,8 +94,8 @@ export default function Dashboard() {
 
       <header className="db-hero">
         <div>
-          <p className="page-head__eyebrow">{greeting} · {profile?.role || '…'}{profile?.committee ? ` · ${profile.committee}` : ''}</p>
-          <h1 className="db-title">{profile?.delegation || profile?.role || ' '}</h1>
+          <p className="page-head__eyebrow">{greeting} · {profile ? roleLabel(profile) : '…'}{profile?.committee ? ` · ${profile.committee}` : ''}</p>
+          <h1 className="db-title">{profile ? displayName(profile) : ' '}</h1>
           <p className="page-head__sub">
             {daysLeft > 0 ? `SODMUN V starts in ${daysLeft} day${daysLeft === 1 ? '' : 's'} · ${VENUE}` : today ? `${today.label} of SODMUN V · ${VENUE}` : `SODMUN V · ${VENUE}`}
           </p>

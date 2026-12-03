@@ -5,6 +5,7 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { subscribeToMessagePoll, triggerImmediatePoll, chatOnScreen, getPeople, personFromCache, primePeople, primeBlocNames, markSeen, useNotificationsOn, ANNOUNCEMENTS_ROOM, REMOVED_TEXT, type LiveMessage, type LiveDeletion } from './live';
 import { useSlowmode, formatWait } from './slowmode';
 import { loadWordFilter, censorText } from './wordFilter';
+import { displayName, roleLabel, nameWithRole } from './people';
 
 const IconGlobe   = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>;
 const IconLock    = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="11" width="18" height="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>;
@@ -65,7 +66,7 @@ function listTime(ts?: string) {
   if (diff < 7) return d.toLocaleDateString('en-US', { weekday: 'short', timeZone: 'Asia/Dubai' });
   return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', timeZone: 'Asia/Dubai' });
 }
-const senderName = (u: any) => u?.role === 'Delegate' ? (u?.delegation || 'Delegate') : (u ? `${u.role}${u.delegation ? ' · ' + u.delegation : ''}` : 'Unknown');
+const senderName = (u: any) => u ? nameWithRole(u) : 'Unknown';
 const GROUP_GAP_MS = 5 * 60 * 1000;
 const PAGE_SIZE = 150;   // newest messages loaded when a chat opens
 
@@ -209,7 +210,7 @@ export default function Chat() {
     const mappedDMs = uniqueDMs.map(roomId => {
       const otherId = (roomId as string).replace('dm_', '').split('_').find(id => id !== authUser?.id);
       const peer = (peers || []).find((p: any) => p.id === otherId);
-      return { roomId, name: peer ? (peer.delegation || peer.role) : 'Direct Signal' };
+      return { roomId, name: peer ? displayName(peer) : 'Direct message' };
     });
     primeBlocNames(myBlocs);
     mappedDMs.forEach(d => knownDMRooms.current.add(d.roomId as string));
@@ -400,7 +401,7 @@ export default function Chat() {
 
   const startDM = (peer: any) => {
     const roomId = `dm_${[authUser?.id, peer.id].sort().join('_')}`;
-    switchRoom(roomId, peer.delegation || peer.role);
+    switchRoom(roomId, displayName(peer));
     setIsDMModal(false);
   };
 
@@ -505,7 +506,7 @@ It will say “${REMOVED_TEXT}”`)) return;
   const preview = (roomId: string) => {
     const m = lastByRoom.get(roomId);
     if (!m) return roomId === profile?.committee ? 'Everyone in your committee' : 'No messages yet';
-    const who = m.sender_id === authUser?.id ? 'You' : (m.users?.delegation || m.users?.role || '');
+    const who = m.sender_id === authUser?.id ? 'You' : (m.users ? displayName(m.users) : '');
     return `${who ? who + ': ' : ''}${m.content}`;
   };
 
@@ -639,8 +640,8 @@ It will say “${REMOVED_TEXT}”`)) return;
             <div className="wa-pick">
               {committeeUsers.filter((u: any) => u.id !== authUser?.id).map((u: any) => (
                 <button key={u.id} className="wa-pick__row" onClick={() => startDM(u)}>
-                  <Avatar kind="dm" name={u.delegation || u.role} size={36} />
-                  <span><strong>{u.delegation || u.role}</strong><small>{u.role}</small></span>
+                  <Avatar kind="dm" name={displayName(u)} size={36} />
+                  <span><strong>{displayName(u)}</strong><small>{roleLabel(u)}</small></span>
                 </button>
               ))}
             </div>

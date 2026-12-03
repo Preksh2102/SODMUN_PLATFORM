@@ -8,15 +8,24 @@ import { supabase } from './api';
 import { useAuth } from './AuthContext';
 import { accessCodesAction } from './committeeApi';
 import { censorText, makeLists, reloadWordFilter, type BannedWord } from './wordFilter';
+import { ROLES, isAdminRole, displayName, roleLabel } from './people';
+import { useCommittees, matchCommittee, type Committee } from './committees';
 
 type Person = {
   id: string; email: string; role: string; committee: string; delegation: string | null;
+  full_name: string | null; position: string | null;
   onboarded: boolean | null; soddy_uses: number | null; last_sign_in_at: string | null;
 };
-type Row = { email: string; delegation: string; committee: string; role: string; issue?: string };
+type Row = { email: string; name: string; position: string; delegation: string; committee: string; role: string; issue?: string };
+const POSITIONS = ['Head Chair', 'Co Chair', 'Judge', 'Secretary-General', 'Deputy Secretary-General', 'Under-Secretary-General'];
+const ROLE_GROUPS = [
+  { id: 'all', label: 'Everyone', test: (_: Person) => true },
+  { id: 'chairs', label: 'Chairs', test: (p: Person) => p.role === 'Chair' },
+  { id: 'delegates', label: 'Delegates', test: (p: Person) => p.role === 'Delegate' },
+  { id: 'sec', label: 'Secretariat', test: (p: Person) => isAdminRole(p.role) },
+] as const;
 type Result = { email: string; status: string; code?: string; emailed?: boolean; error?: string };
 
-const ROLES = ['Delegate', 'Chair', 'Admin'];
 const BATCH = 25;
 
 const ago = (ts: string | null) => {
@@ -65,7 +74,7 @@ export default function Admin() {
     supabase.from('users').select('id, role, committee').eq('id', user.id).single().then(({ data }) => setMe(data));
   }, [user?.id]);
 
-  if (me && me.role !== 'Admin') {
+  if (me && !isAdminRole(me.role)) {
     return (
       <div className="container">
         <div className="poi-empty"><strong>Admins only</strong>This page is for the SODMUN secretariat.</div>
@@ -80,7 +89,7 @@ export default function Admin() {
         <div>
           <p className="page-head__eyebrow">Secretariat · Admin</p>
           <h1 className="page-head__title">Admin</h1>
-          <p className="page-head__sub">People and roles, access codes, invites, and the chat filter.</p>
+          <p className="page-head__sub">Everyone on the platform: names, roles, committees and access codes. Plus invites and the chat filter.</p>
         </div>
       </header>
 
@@ -89,7 +98,7 @@ export default function Admin() {
       <div className="ad-tabs" role="tablist">
         {(['people', 'invite', 'filter', 'tools'] as const).map(t => (
           <button key={t} role="tab" aria-selected={tab === t} className="poi-tab" onClick={() => setTab(t)}>
-            {t === 'people' ? 'People' : t === 'invite' ? 'Invite delegates' : t === 'filter' ? 'Chat filter & slowmode' : 'Tools'}
+            {t === 'people' ? 'People' : t === 'invite' ? 'Add people' : t === 'filter' ? 'Chat filter & slowmode' : 'Tools'}
           </button>
         ))}
       </div>
@@ -104,8 +113,10 @@ export default function Admin() {
 
 // ── People ────────────────────────────────────────────────────────────────
 function People({ meId, flash }: { meId?: string; flash: (t: string, e?: boolean) => void }) {
+  const committeeList = useCommittees();
   const [people, setPeople] = useState<Person[] | null>(null);
   const [q, setQ] = useState('');
+  const [group, setGroup] = useState<(typeof ROLE_GROUPS)[number]['id']>('all');
   const [committee, setCommittee] = useState('all');
   const [busy, setBusy] = useState<string | null>(null);
   const [shown, setShown] = useState<{ name: string; email: string; code: string } | null>(null);
@@ -117,35 +128,45 @@ function People({ meId, flash }: { meId?: string; flash: (t: string, e?: boolean
   };
   useEffect(() => { load(); }, []);
 
-  const committees = useMemo(() => Array.from(new Set((people || []).map(p => p.committee).filter(Boolean))).sort(), [people]);
-  const list = (people || []).filter(p =>
-    (committee === 'all' || p.committee === committee) &&
-    (!q.trim() || `${p.delegation ?? ''} ${p.email} ${p.role} ${p.committee}`.toLowerCase().includes(q.trim().toLowerCase())));
+  const inGroup = ROLE_GROUPS.find(g => g.id === group)!.test;
+  const needle = q.trim().toLowerCase();
+  const list = (people || [])
+    .filter(p => inGroup(p) && (committee === 'all' || p.committee === committee))
+    .filter(p => !needle || [p.full_name, p.position, p.delegation, p.email, p.role, p.committee].join(' ').toLowerCase().includes(needle))
+    .sort((x, y) => {
+      const cx = committeeList.find(c => c.code === x.committee)?.sort ?? 999, cy = committeeList.find(c => c.code === y.committee)?.sort ?? 999;
+      return cx - cy || x.role.localeCompare(y.role) || (x.position || '').localeCompare(y.position || '') || displayName(x).localeCompare(displayName(y));
+    });
 
   const stats = useMemo(() => {
     const ps = people || [];
     return [
       { label: 'People', value: ps.length },
+      { label: 'Chairs', value: ps.filter(p => p.role === 'Chair').length },
       { label: 'Delegates', value: ps.filter(p => p.role === 'Delegate').length },
-      { label: 'Chairs & admins', value: ps.filter(p => p.role !== 'Delegate').length },
       { label: 'Never signed in', value: ps.filter(p => !p.last_sign_in_at).length },
     ];
   }, [people]);
 
-  const name = (p: Person) => p.delegation || p.role;
-
   const newCode = async (p: Person, send: boolean) => {
-    if (!window.confirm(`${send ? 'Email' : 'Show'} a new access code for ${name(p)}? Their current code stops working.`)) return;
+    if (!window.confirm(`${send ? 'Email' : 'Show'} a new access code for ${displayName(p)}? Their current code stops working.`)) return;
     setBusy(p.id);
     try {
       const r = await accessCodesAction<{ code: string; email: string; emailed: boolean; error?: string }>('reset', { user_id: p.id, send });
       if (send && r.emailed) flash(`New code emailed to ${r.email}.`);
-      else if (send) { flash(`Code changed but the email failed: ${r.error}. Showing it instead.`, true); setShown({ name: name(p), email: r.email, code: r.code }); }
-      else setShown({ name: name(p), email: r.email, code: r.code });
+      else if (send) { flash(`Code changed but the email failed: ${r.error}. Showing it instead.`, true); setShown({ name: displayName(p), email: r.email, code: r.code }); }
+      else setShown({ name: displayName(p), email: r.email, code: r.code });
     } catch (e: any) { flash(e.message, true); }
     setBusy(null);
   };
 
+  const download = () => {
+    const header = ['name', 'role', 'position', 'committee', 'delegation', 'email', 'last_sign_in'];
+    const body = list.map(p => [p.full_name ?? '', p.role, p.position ?? '', p.committee, p.delegation ?? '', p.email, p.last_sign_in_at ?? '']);
+    const url = URL.createObjectURL(new Blob([toCsv([header, ...body])], { type: 'text/csv' }));
+    const a = document.createElement('a'); a.href = url; a.download = `sodmun-people-${new Date().toISOString().slice(0, 10)}.csv`; a.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <>
@@ -156,27 +177,34 @@ function People({ meId, flash }: { meId?: string; flash: (t: string, e?: boolean
       </section>
 
       <div className="ad-filters">
-        <input className="dark-input ad-search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search name, email, role" aria-label="Search people" />
+        <input className="dark-input ad-search" value={q} onChange={e => setQ(e.target.value)} placeholder="Search name, email, position, committee" aria-label="Search people" />
         <div className="ad-chips">
-          {['all', ...committees].map(c => (
-            <button key={c} className={`ad-chip${committee === c ? ' is-on' : ''}`} onClick={() => setCommittee(c)}>{c === 'all' ? 'All' : c}</button>
+          {ROLE_GROUPS.map(g => (
+            <button key={g.id} className={`ad-chip${group === g.id ? ' is-on' : ''}`} onClick={() => setGroup(g.id)}>
+              {g.label}{people ? ` ${(people || []).filter(g.test).length}` : ''}
+            </button>
           ))}
+          <select className="dark-input ad-select" value={committee} onChange={e => setCommittee(e.target.value)} aria-label="Committee">
+            <option value="all">All committees</option>
+            {committeeList.map(c => <option key={c.code} value={c.code}>{c.code === c.name ? c.name : `${c.code} · ${c.name}`}</option>)}
+          </select>
+          <button className="ad-btn" onClick={download} disabled={!list.length}>Download list</button>
         </div>
       </div>
 
       <section className="ad-card">
         {!people && <p className="poi-empty">Loading…</p>}
-        {people && list.length === 0 && <div className="poi-empty"><strong>No one here</strong>Try another filter, or invite delegates.</div>}
+        {people && list.length === 0 && <div className="poi-empty"><strong>No one here</strong>Try another filter, or add people.</div>}
         <ul className="ad-people">
           {list.map(p => (
             <li key={p.id}>
               <span className="ad-person">
-                <strong>{name(p)}{p.id === meId && <em> · you</em>}</strong>
-                <small>{p.email}</small>
+                <strong>{displayName(p)}{p.id === meId && <em> · you</em>}</strong>
+                <small>{p.role === 'Delegate' ? '' : `${roleLabel(p)} · `}{p.email}</small>
               </span>
               <span className="ad-meta">
-                <span className={`ad-role ad-role--${p.role.toLowerCase()}`}>{p.role}</span>
-                <span className="ad-committee">{p.committee}</span>
+                <span className={`ad-role ad-role--${p.role.toLowerCase().replace(/\s+/g, '-')}`}>{p.role}</span>
+                <span className="ad-committee" title={committeeList.find(c => c.code === p.committee)?.name}>{p.committee}</span>
                 <span className={`ad-seen${p.last_sign_in_at ? '' : ' is-never'}`}>{ago(p.last_sign_in_at)}</span>
               </span>
               <span className="ad-actions">
@@ -204,30 +232,44 @@ function People({ meId, flash }: { meId?: string; flash: (t: string, e?: boolean
       )}
 
       {editing && (
-        <EditPerson person={editing} committees={committees} isSelf={editing.id === meId}
+        <EditPerson person={editing} committees={committeeList} isSelf={editing.id === meId}
           onClose={() => setEditing(null)}
           onSaved={p => { setPeople(prev => (prev || []).map(x => x.id === p.id ? { ...x, ...p } : x)); setEditing(null); flash('Saved.'); }}
+          onRemoved={id => { setPeople(prev => (prev || []).filter(x => x.id !== id)); setEditing(null); flash('Account removed.'); }}
           onError={m => flash(m, true)} />
       )}
     </>
   );
 }
 
-function EditPerson({ person, committees, isSelf, onClose, onSaved, onError }: {
-  person: Person; committees: string[]; isSelf: boolean;
-  onClose: () => void; onSaved: (p: Person) => void; onError: (m: string) => void;
+function EditPerson({ person, committees, isSelf, onClose, onSaved, onRemoved, onError }: {
+  person: Person; committees: Committee[]; isSelf: boolean;
+  onClose: () => void; onSaved: (p: Person) => void; onRemoved: (id: string) => void; onError: (m: string) => void;
 }) {
   const [role, setRole] = useState(person.role);
   const [committee, setCommittee] = useState(person.committee);
+  const [fullName, setFullName] = useState(person.full_name || '');
+  const [position, setPosition] = useState(person.position || '');
   const [delegation, setDelegation] = useState(person.delegation || '');
   const [saving, setSaving] = useState(false);
-  const roles = ROLES.includes(person.role) ? ROLES : [person.role, ...ROLES];
+  const roles: string[] = (ROLES as readonly string[]).includes(person.role) ? [...ROLES] : [person.role, ...ROLES];
+  const isDelegate = role === 'Delegate';
 
   const save = async () => {
     setSaving(true);
-    try { onSaved((await accessCodesAction<{ person: Person }>('update_person', { user_id: person.id, role, committee, delegation })).person); }
-    catch (e: any) { onError(e.message); }
+    try {
+      onSaved((await accessCodesAction<{ person: Person }>('update_person', {
+        user_id: person.id, role, committee, full_name: fullName,
+        position: isDelegate ? '' : position, delegation: isDelegate ? delegation : '',
+      })).person);
+    } catch (e: any) { onError(e.message); }
     setSaving(false);
+  };
+  const remove = async () => {
+    if (!window.confirm(`Remove ${displayName(person)} (${person.email}) from the platform? Their account and sign-in are deleted. This can't be undone.`)) return;
+    setSaving(true);
+    try { await accessCodesAction('delete_person', { user_id: person.id }); onRemoved(person.id); }
+    catch (e: any) { onError(e.message); setSaving(false); }
   };
 
   return (
@@ -235,22 +277,38 @@ function EditPerson({ person, committees, isSelf, onClose, onSaved, onError }: {
       <div className="modal ad-edit" onClick={e => e.stopPropagation()} role="dialog" aria-label={`Edit ${person.email}`}>
         <h2>Edit person</h2>
         <p className="da-modal__sub">{person.email}</p>
-        <label className="poi-field"><span>Role</span>
-          <select className="dark-input" value={role} onChange={e => setRole(e.target.value)} disabled={isSelf}>
-            {roles.map(r => <option key={r} value={r}>{r}</option>)}
-          </select>
+        <label className="poi-field"><span>Name</span>
+          <input className="dark-input" value={fullName} onChange={e => setFullName(e.target.value)} placeholder="Full name" />
         </label>
-        <label className="poi-field"><span>Committee</span>
-          <input className="dark-input" list="ad-committees" value={committee} onChange={e => setCommittee(e.target.value)} />
-          <datalist id="ad-committees">{committees.map(c => <option key={c} value={c} />)}</datalist>
-        </label>
-        <label className="poi-field"><span>Delegation</span>
-          <input className="dark-input" value={delegation} onChange={e => setDelegation(e.target.value)} placeholder="e.g. Germany (blank for chairs)" />
-        </label>
+        <div className="ad-two">
+          <label className="poi-field"><span>Role</span>
+            <select className="dark-input" value={role} onChange={e => setRole(e.target.value)} disabled={isSelf}>
+              {roles.map(r => <option key={r} value={r}>{r}</option>)}
+            </select>
+          </label>
+          <label className="poi-field"><span>Committee</span>
+            <select className="dark-input" value={committee} onChange={e => setCommittee(e.target.value)}>
+              {!committees.some(c => c.code === committee) && <option value={committee}>{committee}</option>}
+              {committees.map(c => <option key={c.code} value={c.code}>{c.code === c.name ? c.name : `${c.code} · ${c.name}`}</option>)}
+            </select>
+          </label>
+        </div>
+        {isDelegate ? (
+          <label className="poi-field"><span>Delegation</span>
+            <input className="dark-input" value={delegation} onChange={e => setDelegation(e.target.value)} placeholder="e.g. Germany" />
+          </label>
+        ) : (
+          <label className="poi-field"><span>Position</span>
+            <input className="dark-input" list="ad-positions" value={position} onChange={e => setPosition(e.target.value)} placeholder="e.g. Head Chair, Co Chair, Judge" />
+            <datalist id="ad-positions">{POSITIONS.map(p => <option key={p} value={p} />)}</datalist>
+          </label>
+        )}
+        {isSelf && <p className="ad-warn">You can’t change your own role.</p>}
         <div className="da-modal__actions">
-          <button className="primary-btn" disabled={saving || !committee.trim()} onClick={save}>{saving ? 'Saving…' : 'Save'}</button>
+          <button className="primary-btn" disabled={saving || !committee} onClick={save}>{saving ? 'Saving…' : 'Save'}</button>
           <button className="logout-btn" style={{ marginTop: 0, height: 44 }} onClick={onClose}>Cancel</button>
         </div>
+        {!isSelf && <button className="ad-remove" disabled={saving} onClick={remove}>Remove from the platform</button>}
       </div>
     </div>
   );
@@ -258,8 +316,9 @@ function EditPerson({ person, committees, isSelf, onClose, onSaved, onError }: {
 
 // ── Invite ────────────────────────────────────────────────────────────────
 function Invite({ flash }: { flash: (t: string, e?: boolean) => void }) {
+  const committeeList = useCommittees();
   const [raw, setRaw] = useState('');
-  const [map, setMap] = useState({ email: -1, delegation: -1, committee: -1, role: -1 });
+  const [map, setMap] = useState({ email: -1, name: -1, committee: -1, role: -1, position: -1, delegation: -1 });
   const [send, setSend] = useState(true);
   const [running, setRunning] = useState(false);
   const [done, setDone] = useState(0);
@@ -274,6 +333,8 @@ function Invite({ flash }: { flash: (t: string, e?: boolean) => void }) {
     if (!headers.length) return;
     setMap({
       email: guess(headers, [h => h === 'email', h => h === 'email address', h => h.includes('email') && !h.includes('coordinator')]),
+      name: guess(headers, [h => h === 'name', h => h === 'full name', h => h.includes('name') && !h.includes('school') && !h.includes('committee')]),
+      position: guess(headers, [h => h === 'position', h => h === 'title', h => h.includes('position')]),
       delegation: guess(headers, [h => h === 'delegation', h => h.includes('delegation') && !h.includes('organisation'), h => h.includes('country') && !h.includes('residence')]),
       committee: guess(headers, [h => h === 'committee', h => h.includes('allocated'), h => h.includes('committee') && !h.includes('preference')]),
       role: guess(headers, [h => h === 'role']),
@@ -286,6 +347,8 @@ function Invite({ flash }: { flash: (t: string, e?: boolean) => void }) {
       const email = (r[map.email] ?? '').trim().toLowerCase();
       const row: Row = {
         email,
+        name: (r[map.name] ?? '').trim(),
+        position: (r[map.position] ?? '').trim(),
         delegation: (r[map.delegation] ?? '').trim(),
         committee: (r[map.committee] ?? '').trim(),
         role: (map.role >= 0 ? (r[map.role] ?? '').trim() : '') || 'Delegate',
@@ -293,10 +356,15 @@ function Invite({ flash }: { flash: (t: string, e?: boolean) => void }) {
       if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) row.issue = 'Invalid email';
       else if (seen.has(email)) row.issue = 'Duplicate';
       else if (!row.committee) row.issue = 'No committee';
+      else if (committeeList.length) {
+        const c = matchCommittee(committeeList, row.committee);
+        if (!c) row.issue = 'Unknown committee'; else row.committee = c.code;
+      }
+      if (!row.issue && !(ROLES as readonly string[]).includes(row.role)) row.issue = 'Unknown role';
       seen.add(email);
       return row;
     });
-  }, [table, map]);
+  }, [table, map, committeeList]);
   const ready = rows.filter(r => !r.issue);
 
   const run = async (only?: Row[]) => {
@@ -337,8 +405,8 @@ function Invite({ flash }: { flash: (t: string, e?: boolean) => void }) {
       <ol className="ad-steps">
         <li>
           <h3>1. Add the list</h3>
-          <p>Paste from Google Sheets or upload a CSV. Needs email and committee; delegation and role are optional.</p>
-          <textarea className="dark-input" rows={5} value={raw} onChange={e => setRaw(e.target.value)} placeholder={'email,delegation,committee\nalex@school.edu,Germany,WHO'} />
+          <p>Paste from Google Sheets or upload a CSV. Needs email and committee. Name, role (Delegate, Chair, Sec Member, Admin), position and delegation are optional. Committees can be codes or names, like GA1, CSW or SC (Jr).</p>
+          <textarea className="dark-input" rows={5} value={raw} onChange={e => setRaw(e.target.value)} placeholder={'email,name,role,position,committee,delegation\nalex@school.edu,Alex Lee,Delegate,,UNSC,Germany\nsam@school.edu,Sam Roy,Chair,Head Chair,GA1,'} />
           <button className="ad-btn" onClick={() => fileRef.current?.click()}>Upload CSV</button>
           <input ref={fileRef} type="file" accept=".csv,text/csv,.tsv,text/plain" hidden onChange={async e => { const f = e.target.files?.[0]; if (f) setRaw(await f.text()); }} />
         </li>
@@ -347,10 +415,10 @@ function Invite({ flash }: { flash: (t: string, e?: boolean) => void }) {
           <li>
             <h3>2. Match the columns</h3>
             <div className="ad-map">
-              {(['email', 'delegation', 'committee', 'role'] as const).map(k => (
-                <label key={k} className="poi-field"><span>{k[0].toUpperCase() + k.slice(1)}{k === 'role' ? ' (optional)' : ''}</span>
+              {(['email', 'name', 'committee', 'role', 'position', 'delegation'] as const).map(k => (
+                <label key={k} className="poi-field"><span>{k[0].toUpperCase() + k.slice(1)}{k === 'email' || k === 'committee' ? '' : ' (optional)'}</span>
                   <select className="dark-input" value={map[k]} onChange={e => setMap(m => ({ ...m, [k]: Number(e.target.value) }))}>
-                    <option value={-1}>{k === 'role' ? 'Everyone is a Delegate' : '— choose —'}</option>
+                    <option value={-1}>{k === 'role' ? 'Everyone is a Delegate' : k === 'email' || k === 'committee' ? '— choose —' : 'None'}</option>
                     {headers.map((h, i) => <option key={i} value={i}>{h || `Column ${i + 1}`}</option>)}
                   </select>
                 </label>
@@ -364,11 +432,11 @@ function Invite({ flash }: { flash: (t: string, e?: boolean) => void }) {
             <h3>3. Check ({ready.length} ready{rows.length - ready.length ? `, ${rows.length - ready.length} skipped` : ''})</h3>
             <div className="ad-preview">
               <table>
-                <thead><tr><th>Email</th><th>Delegation</th><th>Committee</th><th>Role</th><th></th></tr></thead>
+                <thead><tr><th>Email</th><th>Name</th><th>Role</th><th>Position / delegation</th><th>Committee</th><th></th></tr></thead>
                 <tbody>
                   {rows.slice(0, 200).map((r, i) => (
                     <tr key={i} className={r.issue ? 'is-bad' : ''}>
-                      <td>{r.email || '—'}</td><td>{r.delegation || '—'}</td><td>{r.committee || '—'}</td><td>{r.role}</td><td>{r.issue ?? ''}</td>
+                      <td>{r.email || '—'}</td><td>{r.name || '—'}</td><td>{r.role}</td><td>{(r.role === 'Delegate' ? r.delegation : r.position) || '—'}</td><td>{r.committee || '—'}</td><td>{r.issue ?? ''}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -635,6 +703,12 @@ const CSS = `
   .ad-btn:disabled { opacity:.4; cursor:default; }
   .ad-btn--primary { background:var(--green); color:#fff; box-shadow:none; }
   .ad-edit { max-width:440px; display:flex; flex-direction:column; gap:4px; }
+  .ad-two { display:grid; grid-template-columns:1fr 1fr; gap:10px; }
+  .ad-select { height:30px !important; padding:0 30px 0 12px !important; margin:0 !important; border-radius:99px !important; font-size:12.5px !important; width:auto !important; }
+  .ad-remove { margin-top:14px; align-self:center; border:0; background:none; color:#EF4444; font:500 13px var(--sans); cursor:pointer; padding:6px 10px; border-radius:8px; }
+  .ad-remove:hover { background:rgba(239,68,68,.08); }
+  .ad-role--sec-member, .ad-role--admin { background:rgba(34,164,87,.14); color:var(--green-2); }
+  @media (max-width: 600px) { .ad-two { grid-template-columns:1fr; } }
   .ad-edit .poi-field { margin-bottom:10px; }
 
   .ad-invite { padding:6px 0; }

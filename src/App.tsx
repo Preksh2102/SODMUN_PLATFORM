@@ -18,6 +18,7 @@ import ResetPassword  from './auth-pages/ResetPassword';
 import Onboarding     from './auth-pages/Onboarding';
 import Loader from './Loader';
 import ThemeSwitch from './ThemeSwitch';
+import { isAdminRole, displayName as personName, roleLabel } from './people';
 
 // ─── TYPES ────────────────────────────────────────────────────────────────────
 interface Notification {
@@ -593,7 +594,7 @@ const AppShell = () => {
             <NavItem to="/pois"          icon={<IconPoi />}  label="E-POI chits"          collapsed={collapsed} badge={poiCount} />
             <NavItem to="/resolutions"   icon={<IconDocs />} label="Resolutions"   collapsed={collapsed} />
             <NavItem to="/soddy"         icon={<IconSpark />} label="Soddy AI"     collapsed={collapsed} />
-            {role === 'Admin' && <NavItem to="/admin" icon={<IconShield />} label="Admin" collapsed={collapsed} />}
+            {isAdminRole(role) && <NavItem to="/admin" icon={<IconShield />} label="Admin" collapsed={collapsed} />}
             <NavItem to="/schedule"      icon={<IconCal />}  label="Schedule"      collapsed={collapsed} />
           </nav>
 
@@ -654,8 +655,8 @@ const AppShell = () => {
             {showUserMenu && (
               <div className="user-menu">
                 <div style={{ padding:'14px 14px 10px' }}>
-                  <p style={{ fontSize:'12px', fontWeight:500, color:'var(--text-primary)', marginBottom:2 }}>{profile?.delegation||profile?.role}</p>
-                  <p style={{ fontSize:'11px', color:'var(--text-muted)', fontWeight:500 }}>{profile?.role} · {profile?.committee}</p>
+                  <p style={{ fontSize:'12px', fontWeight:500, color:'var(--text-primary)', marginBottom:2 }}>{personName(profile)}</p>
+                  <p style={{ fontSize:'11px', color:'var(--text-muted)', fontWeight:500 }}>{roleLabel(profile)} · {profile?.committee}</p>
                 </div>
                 <div className="user-menu-divider" />
                 {!isChair && (
@@ -669,11 +670,11 @@ const AppShell = () => {
               </div>
             )}
             <div className="user-row" onClick={()=>setShowUM(v=>!v)}>
-              <div className="user-avatar">{(profile?.delegation||profile?.role||'?').slice(0,2).toUpperCase()}</div>
+              <div className="user-avatar">{personName(profile).split(/\s+/).map((w: string) => w[0]).join('').slice(0,2).toUpperCase()}</div>
               {!collapsed && (
                 <>
                   <div style={{ flex:1, minWidth:0, overflow:'hidden' }}>
-                    <p style={{ fontSize:'12px', fontWeight:500, color:'var(--text-primary)', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{profile?.delegation||profile?.role}</p>
+                    <p style={{ fontSize:'12px', fontWeight:500, color:'var(--text-primary)', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{personName(profile)}</p>
                     <p style={{ fontSize:'10px', color:'var(--text-muted)', fontWeight:500, whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{profile?.committee}</p>
                   </div>
                   <div style={{ color:'var(--text-muted)', display:'flex', alignItems:'center', flexShrink:0 }}>
@@ -703,7 +704,7 @@ const AppShell = () => {
               <NavItem to="/pois"          icon={<IconPoi />}  label="E-POI chits"          collapsed={false} badge={poiCount} />
               <NavItem to="/resolutions"   icon={<IconDocs />} label="Resolutions"   collapsed={false} />
               <NavItem to="/soddy"         icon={<IconSpark />} label="Soddy AI"     collapsed={false} />
-              {role === 'Admin' && <NavItem to="/admin" icon={<IconShield />} label="Admin" collapsed={false} />}
+              {isAdminRole(role) && <NavItem to="/admin" icon={<IconShield />} label="Admin" collapsed={false} />}
               <NavItem to="/schedule"      icon={<IconCal />}  label="Schedule"      collapsed={false} />
             </nav>
             {!isChair && (
@@ -722,9 +723,9 @@ const AppShell = () => {
             <div style={{ padding:'0 4px 12px' }}><ThemeSwitch /></div>
             <div style={{ borderTop:'1px solid var(--border)', paddingTop:12 }}>
               <div style={{ display:'flex', alignItems:'center', gap:9, padding:'8px 10px', borderRadius:11 }}>
-                <div className="user-avatar">{(profile?.delegation||profile?.role||'?').slice(0,2).toUpperCase()}</div>
+                <div className="user-avatar">{personName(profile).split(/\s+/).map((w: string) => w[0]).join('').slice(0,2).toUpperCase()}</div>
                 <div style={{ flex:1, minWidth:0 }}>
-                  <p style={{ fontSize:'12px', fontWeight:500, color:'var(--text-primary)', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{profile?.delegation||profile?.role}</p>
+                  <p style={{ fontSize:'12px', fontWeight:500, color:'var(--text-primary)', whiteSpace:'nowrap', overflow:'hidden', textOverflow:'ellipsis' }}>{personName(profile)}</p>
                   <p style={{ fontSize:'10px', color:'var(--text-muted)', fontWeight:500 }}>{profile?.committee}</p>
                 </div>
                 <button onClick={logout} style={{ background:'transparent', border:'none', cursor:'pointer', color:'var(--text-muted)', display:'flex', alignItems:'center' }}><IconLogout /></button>
