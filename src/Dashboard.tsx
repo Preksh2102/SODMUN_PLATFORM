@@ -1,11 +1,11 @@
 // Dashboard.tsx — one glance at the portal: what needs you, latest news,
-// recent committee chat, your resolutions and the conference schedule.
+// recent committee chat, your resolutions and announcements.
 
 import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from './api';
 import { useAuth } from './AuthContext';
-import { DAYS, VENUE } from './Schedule';
+import { DAYS, VENUE } from './conference';
 import DelegateAccess from './DelegateAccess';
 import { displayName, roleLabel, nameWithRole } from './people';
 import { useDocTerms } from './committees';
@@ -152,19 +152,6 @@ export default function Dashboard() {
             ))}
           </div>
 
-          <div className="db-card">
-            <div className="db-card__head">
-              <h2>{today ? `Today · ${today.label}` : 'Schedule'}</h2>
-              <button className="db-link" onClick={() => navigate('/schedule')}>Full <Arrow /></button>
-            </div>
-            {today && today.sessions.length > 0 ? (
-              <ul className="db-sched">
-                {today.sessions.slice(0, 4).map((s, i) => <li key={i}><time>{s.time}</time><span>{s.title}</span></li>)}
-              </ul>
-            ) : (
-              <p className="db-empty">{daysLeft > 0 ? `11–13 December. Timings are published closer to the conference.` : 'Timings coming soon.'}</p>
-            )}
-          </div>
         </div>
       </section>
     </div>

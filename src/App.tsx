@@ -11,7 +11,7 @@ import SoddyBot from './SoddyBot';
 import Admin from './Admin';
 import Pois from './Pois';
 import Announcements from './Announcements';
-import Schedule from './Schedule';
+import SpeakersTimer from './SpeakersTimer';
 import SetPassword    from './auth-pages/SetPassword';
 import ForgotPassword from './auth-pages/ForgotPassword';
 import ResetPassword  from './auth-pages/ResetPassword';
@@ -42,7 +42,7 @@ const IconPoi     = () => <svg width="15" height="15" viewBox="0 0 24 24" fill="
 const IconHome    = () => <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M3 10.5 12 3l9 7.5V20a1 1 0 0 1-1 1h-5v-6H9v6H4a1 1 0 0 1-1-1z"/></svg>;
 const IconSpark   = () => <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 3v4M12 17v4M3 12h4M17 12h4M6.3 6.3l2.5 2.5M15.2 15.2l2.5 2.5M6.3 17.7l2.5-2.5M15.2 8.8l2.5-2.5"/></svg>;
 const IconShield  = () => <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>;
-const IconCal     = () => <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="4" width="18" height="18" rx="2" ry="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>;
+const IconTimer   = () => <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><circle cx="12" cy="13" r="8"/><polyline points="12 9 12 13 14.5 15"/><line x1="9.5" y1="2.5" x2="14.5" y2="2.5"/></svg>;
 const IconPlus    = () => <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>;
 const IconLogout  = () => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><polyline points="16 17 21 12 16 7"/><line x1="21" y1="12" x2="9" y2="12"/></svg>;
 const IconChevron = ({ dir = 'left' }: { dir?: 'left'|'right' }) => <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round">{dir === 'left' ? <polyline points="15 18 9 12 15 6"/> : <polyline points="9 18 15 12 9 6"/>}</svg>;
@@ -597,7 +597,7 @@ const AppShell = () => {
             <NavItem to="/resolutions"   icon={<IconDocs />} label={docs.Many}   collapsed={collapsed} />
             <NavItem to="/soddy"         icon={<IconSpark />} label="Soddy AI"     collapsed={collapsed} />
             {isAdminRole(role) && <NavItem to="/admin" icon={<IconShield />} label="Admin" collapsed={collapsed} />}
-            <NavItem to="/schedule"      icon={<IconCal />}  label="Schedule"      collapsed={collapsed} />
+            {isChair && <NavItem to="/timer" icon={<IconTimer />} label="Speech timer" collapsed={collapsed} />}
           </nav>
 
           {/* New Bloc btn — delegates only */}
@@ -707,7 +707,7 @@ const AppShell = () => {
               <NavItem to="/resolutions"   icon={<IconDocs />} label={docs.Many}   collapsed={false} />
               <NavItem to="/soddy"         icon={<IconSpark />} label="Soddy AI"     collapsed={false} />
               {isAdminRole(role) && <NavItem to="/admin" icon={<IconShield />} label="Admin" collapsed={false} />}
-              <NavItem to="/schedule"      icon={<IconCal />}  label="Schedule"      collapsed={false} />
+              {isChair && <NavItem to="/timer" icon={<IconTimer />} label="Speech timer" collapsed={false} />}
             </nav>
             {!isChair && (
               <div style={{ marginTop:16 }}>
@@ -746,7 +746,7 @@ const AppShell = () => {
           <Route path="/announcements" element={<ProtectedRoute><Announcements /></ProtectedRoute>} />
           <Route path="/pois"          element={<ProtectedRoute><Pois /></ProtectedRoute>} />
           <Route path="/resolutions"   element={<ProtectedRoute><ResolutionUploads /></ProtectedRoute>} />
-          <Route path="/schedule"      element={<ProtectedRoute><Schedule /></ProtectedRoute>} />
+          <Route path="/timer"         element={<ProtectedRoute>{role === null ? null : isChair ? <SpeakersTimer /> : <Navigate to="/" replace />}</ProtectedRoute>} />
           <Route path="/soddy"         element={<ProtectedRoute><SoddyBot /></ProtectedRoute>} />
           <Route path="/admin"         element={<ProtectedRoute><Admin /></ProtectedRoute>} />
           <Route path="*"              element={<Navigate to="/" replace />} />
