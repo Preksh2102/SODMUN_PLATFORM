@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from './api';
 import { useAuth } from './AuthContext';
+import { useDocTerms } from './committees';
 
 const BUCKET = 'resolutions';
 const MAX_BYTES = 10 * 1024 * 1024;
@@ -17,6 +18,7 @@ const titleFrom = (name: string) => name.replace(/\.[^.]+$/, '').replace(/[_-]+/
 export default function ResolutionUploads() {
   const { user } = useAuth();
   const [profile, setProfile] = useState<any>(null);
+  const docs = useDocTerms(profile?.committee);
   const [rows, setRows] = useState<any[]>([]);
   const [loaded, setLoaded] = useState(false);
   const [file, setFile] = useState<File | null>(null);
@@ -95,10 +97,10 @@ export default function ResolutionUploads() {
       <style>{CSS}</style>
       <header className="page-head">
         <div>
-          <p className="page-head__eyebrow">{profile?.committee || '…'} · Resolutions</p>
-          <h1 className="page-head__title">Resolutions</h1>
+          <p className="page-head__eyebrow">{profile?.committee || '…'} · {docs.Many}</p>
+          <h1 className="page-head__title">{docs.Many}</h1>
           <p className="page-head__sub">
-            {isChair ? 'Every resolution uploaded in your committee, newest first.' : 'Upload your bloc’s resolution as a PDF or Word file. Your chair sees it straight away.'}
+            {isChair ? `Every ${docs.one} uploaded in your committee, newest first.` : docs.directive ? 'Upload your directive as a PDF or Word file. Your chair sees it straight away.' : 'Upload your bloc’s resolution as a PDF or Word file. Your chair sees it straight away.'}
           </p>
         </div>
       </header>
@@ -115,7 +117,7 @@ export default function ResolutionUploads() {
             onDrop={e => { e.preventDefault(); setDrag(false); pick(e.dataTransfer.files?.[0]); }}
             role="button" tabIndex={0}
             onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); inputRef.current?.click(); } }}
-            aria-label="Choose a resolution file"
+            aria-label={`Choose a ${docs.one} file`}
           >
             <input ref={inputRef} type="file" accept={ACCEPT} hidden onChange={e => pick(e.target.files?.[0])} />
             <span className="ru-drop__icon" aria-hidden="true">
@@ -123,26 +125,26 @@ export default function ResolutionUploads() {
             </span>
             {file
               ? <><strong>{file.name}</strong><span>{fmtSize(file.size)} · click to choose another</span></>
-              : <><strong>Drop your resolution here</strong><span>or click to choose · PDF or Word · up to 10 MB</span></>}
+              : <><strong>Drop your {docs.one} here</strong><span>or click to choose · PDF or Word · up to 10 MB</span></>}
           </div>
 
           <label className="poi-field">
             <span>Title</span>
-            <input className="dark-input" value={title} maxLength={200} placeholder="e.g. Draft resolution 1.1" onChange={e => setTitle(e.target.value)} />
+            <input className="dark-input" value={title} maxLength={200} placeholder={docs.directive ? 'e.g. Directive: Secure the launch site' : 'e.g. Draft resolution 1.1'} onChange={e => setTitle(e.target.value)} />
           </label>
           <button className="primary-btn ru-submit" disabled={!file || !title.trim() || busy} onClick={upload}>
-            {busy ? 'Uploading…' : 'Upload resolution'}
+            {busy ? 'Uploading…' : `Upload ${docs.one}`}
           </button>
         </section>
 
         <section className="ru-card ru-list">
           <div className="ru-list__head">
-            <h2 className="ru-list__title">{isChair ? 'Committee resolutions' : 'Your uploads'}</h2>
+            <h2 className="ru-list__title">{isChair ? `Committee ${docs.many}` : 'Your uploads'}</h2>
             <span className="ru-count">{rows.length}</span>
           </div>
           {!loaded && <p className="poi-empty">Loading…</p>}
           {loaded && rows.length === 0 && (
-            <div className="poi-empty"><strong>Nothing uploaded yet</strong>{isChair ? 'Resolutions appear here as delegates upload them.' : 'Your uploaded resolutions will appear here.'}</div>
+            <div className="poi-empty"><strong>Nothing uploaded yet</strong>{isChair ? `${docs.Many} appear here as delegates upload them.` : `Your uploaded ${docs.many} will appear here.`}</div>
           )}
           <ul className="ru-rows">
             {rows.map(r => (

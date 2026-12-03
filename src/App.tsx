@@ -19,6 +19,7 @@ import Onboarding     from './auth-pages/Onboarding';
 import Loader from './Loader';
 import ThemeSwitch from './ThemeSwitch';
 import { isAdminRole, displayName as personName, roleLabel } from './people';
+import { useDocTerms } from './committees';
 
 // ─── TYPES ────────────────────────────────────────────────────────────────────
 interface Notification {
@@ -273,6 +274,7 @@ const AppShell = () => {
   const [showNotifPanel, setShowNP] = useState(false);
   const [notifications, setNotifs] = useState<Notification[]>([]);
   const [toasts, setToasts]       = useState<ToastItem[]>([]);
+  const docs                      = useDocTerms(profile?.committee);
   const [notifOn, setNotifOn]     = useNotificationsOn();
   const navigate                  = useNavigate();
   const pathRef                   = useRef('/');
@@ -592,7 +594,7 @@ const AppShell = () => {
             <NavItem to="/chat"          icon={<IconChat />} label="Chat"          collapsed={collapsed} badge={unreadCount} />
             <NavItem to="/announcements" icon={<IconMega />} label="Announcements" collapsed={collapsed} badge={unreadNews} />
             <NavItem to="/pois"          icon={<IconPoi />}  label="E-POI chits"          collapsed={collapsed} badge={poiCount} />
-            <NavItem to="/resolutions"   icon={<IconDocs />} label="Resolutions"   collapsed={collapsed} />
+            <NavItem to="/resolutions"   icon={<IconDocs />} label={docs.Many}   collapsed={collapsed} />
             <NavItem to="/soddy"         icon={<IconSpark />} label="Soddy AI"     collapsed={collapsed} />
             {isAdminRole(role) && <NavItem to="/admin" icon={<IconShield />} label="Admin" collapsed={collapsed} />}
             <NavItem to="/schedule"      icon={<IconCal />}  label="Schedule"      collapsed={collapsed} />
@@ -702,7 +704,7 @@ const AppShell = () => {
               <NavItem to="/chat"          icon={<IconChat />} label="Chat"          collapsed={false} badge={unreadCount} />
               <NavItem to="/announcements" icon={<IconMega />} label="Announcements" collapsed={false} badge={unreadNews} />
               <NavItem to="/pois"          icon={<IconPoi />}  label="E-POI chits"          collapsed={false} badge={poiCount} />
-              <NavItem to="/resolutions"   icon={<IconDocs />} label="Resolutions"   collapsed={false} />
+              <NavItem to="/resolutions"   icon={<IconDocs />} label={docs.Many}   collapsed={false} />
               <NavItem to="/soddy"         icon={<IconSpark />} label="Soddy AI"     collapsed={false} />
               {isAdminRole(role) && <NavItem to="/admin" icon={<IconShield />} label="Admin" collapsed={false} />}
               <NavItem to="/schedule"      icon={<IconCal />}  label="Schedule"      collapsed={false} />
