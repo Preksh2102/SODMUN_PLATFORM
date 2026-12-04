@@ -67,7 +67,8 @@ export default function Dashboard() {
 
   // What needs this person
   const me = profile?.id;
-  const toReview = pois.filter(p => p.question_status === 'pending' || p.answer_status === 'pending').length;
+  const toReview = pois.filter(p => p.question_status === 'pending' || p.answer_status === 'pending'
+    || ((p.to_dais || p.to_user === me) && p.question_status === 'approved' && (!p.answer_status || p.answer_status === 'rejected'))).length;
   const toAnswer = pois.filter(p => p.to_user === me && p.question_status === 'approved' && (!p.answer_status || p.answer_status === 'rejected')).length;
   const answered = pois.filter(p => p.from_user === me && p.answer_status === 'approved').length;
   const waiting  = pois.filter(p => p.from_user === me && (p.question_status === 'pending' || p.answer_status === 'pending')).length;
