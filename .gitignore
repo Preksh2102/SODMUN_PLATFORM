@@ -31,3 +31,6 @@ chairs.csv
 
 # Windows folder settings
 desktop.ini
+
+# Local notes with test-account access codes (never commit)
+*.local.md
