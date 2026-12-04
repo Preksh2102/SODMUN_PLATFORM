@@ -312,7 +312,8 @@ const AppShell = () => {
       const { data } = await supabase.rpc('poi_feed');
       const rows: any[] = data || [];
       setPoiCount(chair
-        ? rows.filter(p => p.question_status === 'pending' || p.answer_status === 'pending').length
+        ? rows.filter(p => p.question_status === 'pending' || p.answer_status === 'pending'
+            || ((p.to_dais || p.to_user === user.id) && p.question_status === 'approved' && (!p.answer_status || p.answer_status === 'rejected'))).length
         : rows.filter(p => p.to_user === user.id && p.question_status === 'approved' && (!p.answer_status || p.answer_status === 'rejected')).length);
     };
     count();
