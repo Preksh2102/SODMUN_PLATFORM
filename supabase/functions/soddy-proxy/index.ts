@@ -54,6 +54,14 @@ Deno.serve(async (req) => {
     .select("role, delegation, committee, soddy_uses").eq("id", user.id).single();
   if (!profile) return json({ error: "No SODMUN profile found for this account." }, 403);
 
+  // Turned off by the Secretariat (everyone) or for this committee (chairs / Secretariat)
+  const [{ data: flag }, { data: committee }] = await Promise.all([
+    admin.from("platform_flags").select("enabled").eq("key", "soddy").maybeSingle(),
+    admin.from("committees").select("soddy_on").eq("code", profile.committee).maybeSingle(),
+  ]);
+  if (flag && flag.enabled === false) return json({ error: "Soddy is turned off by the Secretariat.", off: "global" }, 403);
+  if (committee && committee.soddy_on === false) return json({ error: "Soddy is turned off for your committee.", off: "committee" }, 403);
+
   const isChair = profile.role !== "Delegate";
   const uses = profile.soddy_uses ?? 0;
   if (!isChair && uses >= LIMIT) return json({ error: "Question limit reached", uses, limit: LIMIT }, 429);

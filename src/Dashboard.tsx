@@ -9,6 +9,7 @@ import { DAYS, VENUE } from './conference';
 import DelegateAccess from './DelegateAccess';
 import { displayName, roleLabel, nameWithRole } from './people';
 import { useDocTerms } from './committees';
+import { ChairSoddyCard } from './SoddySwitch';
 
 const ANNOUNCEMENTS_ROOM = '__announcements__';
 const START = new Date('2026-12-11T08:00:00+04:00');
@@ -139,6 +140,7 @@ export default function Dashboard() {
 
         <div className="db-side">
           {isChair && profile?.committee && <DelegateAccess committee={profile.committee} />}
+          {isChair && profile?.committee && <ChairSoddyCard committee={profile.committee} />}
           <div className="db-card">
             <div className="db-card__head">
               <h2>Announcements</h2>

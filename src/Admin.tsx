@@ -10,6 +10,7 @@ import { accessCodesAction } from './committeeApi';
 import { censorText, makeLists, reloadWordFilter, type BannedWord } from './wordFilter';
 import { ROLES, isAdminRole, displayName, roleLabel } from './people';
 import { useCommittees, matchCommittee, type Committee } from './committees';
+import { AdminSoddyPanel } from './SoddySwitch';
 
 type Person = {
   id: string; email: string; role: string; committee: string; delegation: string | null;
@@ -734,6 +735,7 @@ function ChatFilter({ flash }: { flash: (t: string, e?: boolean) => void }) {
 function Tools() {
   return (
     <div className="ad-tools">
+      <AdminSoddyPanel />
       <section className="ad-card ad-tool">
         <h3>Shortcuts</h3>
         <ul className="ad-links">

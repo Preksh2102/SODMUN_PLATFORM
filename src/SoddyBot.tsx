@@ -4,6 +4,7 @@ import React, { Fragment, useEffect, useRef, useState } from 'react';
 import { supabase } from './api';
 import { useAuth } from './AuthContext';
 import { callSoddy } from './committeeApi';
+import { useSoddyStatus } from './soddy';
 
 type Msg = { role: 'user' | 'assistant'; content: string; error?: boolean };
 
@@ -51,6 +52,7 @@ export default function SoddyBot() {
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const isChair = !!profile && profile.role !== 'Delegate';
+  const soddy = useSoddyStatus(profile?.committee);
   const left = isChair || limit === null ? null : Math.max(0, limit - (uses ?? 0));
   const limitReached = left === 0;
 
@@ -76,6 +78,7 @@ export default function SoddyBot() {
       if (res.uses !== null && res.uses !== undefined) setUses(res.uses);
       if (res.limit !== undefined) setLimit(res.limit);
     } catch (e: any) {
+      if (e?.data?.off) soddy.refresh();
       const msg = e?.status === 429
         ? `You've used all ${limit ?? 50} of your Soddy questions. Ask your chair if you need more.`
         : e?.data?.error || 'Soddy couldn’t answer just now. Try again.';
@@ -86,6 +89,19 @@ export default function SoddyBot() {
       inputRef.current?.focus();
     }
   };
+
+  if (profile && soddy.loaded && !soddy.on) {
+    return (
+      <div className="sb">
+        <style>{CSS}</style>
+        <div className="sb-off">
+          <span className="sb-avatar"><IconSpark /></span>
+          <h1>Soddy is turned off</h1>
+          <p>{!soddy.global ? 'The Secretariat has turned Soddy off for the conference right now.' : `Soddy is turned off for ${profile.committee}${isChair ? '. You can turn it back on from your home screen.' : ' by your chair.'}`}</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="sb">
@@ -139,6 +155,9 @@ export default function SoddyBot() {
 }
 
 const CSS = `
+  .sb-off { flex:1; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:12px; text-align:center; padding:24px; }
+  .sb-off h1 { font-family:var(--display); font-weight:400; font-size:clamp(34px, 5vw, 48px); }
+  .sb-off p { font-size:15px; color:var(--text-muted); max-width:40ch; }
   .sb { display:flex; flex-direction:column; height:100vh; min-height:0; background:var(--bg); }
   .sb-head { display:flex; align-items:center; gap:12px; padding:10px 18px; min-height:62px; border-bottom:1px solid var(--border); background:var(--bg-2); }
   .sb-avatar { width:38px; height:38px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; background:rgba(var(--tint),0.08); color:var(--green-2); flex-shrink:0; }
