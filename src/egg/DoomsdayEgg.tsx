@@ -42,7 +42,7 @@ function Game({ onClose }: { onClose: () => void }) {
     const fit = () => setScale(Math.max(1, Math.min((innerWidth - 32) / 256, (innerHeight - (touch ? 140 : 90)) / 144)));
     fit(); addEventListener('resize', fit);
 
-    const map: Record<string, string> = { ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', Space: 'jump', ArrowUp: 'jump', KeyW: 'jump', Enter: 'jump' };
+    const map: Record<string, string> = { ArrowLeft: 'left', KeyA: 'left', ArrowRight: 'right', KeyD: 'right', Space: 'jump', ArrowUp: 'jump', KeyW: 'jump', Enter: 'jump', ShiftLeft: 'dash', ShiftRight: 'dash', KeyX: 'dash', KeyK: 'dash' };
     const onKey = (down: boolean) => (e: KeyboardEvent) => {
       if (e.code === 'Escape') { onClose(); return; }
       if (e.code === 'KeyM' && down && gameRef.current) { gameRef.current.toggleMute(); setMuted(gameRef.current.muted); return; }
@@ -56,6 +56,7 @@ function Game({ onClose }: { onClose: () => void }) {
     import('./doomsdayGame').then(({ createGame }) => {
       if (!alive || !canvasRef.current) return;
       gameRef.current = createGame(canvasRef.current);
+      if (import.meta.env.DEV) (window as any).__doomsday = gameRef.current;
       setMuted(gameRef.current.muted);
       gameRef.current.start();
     });
@@ -86,12 +87,12 @@ function Game({ onClose }: { onClose: () => void }) {
         </div>
         <div className="egg__screen" style={{ ['--px' as any]: `${scale}px` }}>
           <canvas ref={canvasRef} style={{ width: 256 * scale, height: 144 * scale }}
-            onPointerDown={() => { gameRef.current?.press('jump', true); setTimeout(() => gameRef.current?.press('jump', false), 120); }} />
+            onPointerDown={() => { if (touch) return; gameRef.current?.press('jump', true); setTimeout(() => gameRef.current?.press('jump', false), 120); }} />
         </div>
         {touch && (
           <div className="egg__pad">
             <div><button aria-label="Left" {...pad('left')}>◀</button><button aria-label="Right" {...pad('right')}>▶</button></div>
-            <div><button aria-label="Jump" {...pad('jump')}>▲</button></div>
+            <div><button aria-label="Dash" {...pad('dash')}>»</button><button aria-label="Jump" {...pad('jump')}>▲</button></div>
           </div>
         )}
       </div>
