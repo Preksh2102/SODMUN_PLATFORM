@@ -112,8 +112,9 @@ async function emailCode(p: Who, code: string, committees: Committee[]): Promise
     : {
         accessCode: pretty(code),
         signInLink: link(p.email, code),
-        delegation: p.delegation ? `the delegate of ${p.delegation}` : staff ? title : "a delegate",
+        delegation: p.delegation ? (/^team\b/i.test(p.delegation) ? `a member of ${p.delegation}` : `the delegate of ${p.delegation}`) : staff ? title : "a delegate",
         committee: p.committee ?? "",
+        committeeName: committeeName === p.committee ? committeeName : `${committeeName} (${p.committee})`,
       };
   const res = await fetch("https://app.loops.so/api/v1/transactional", {
     method: "POST",

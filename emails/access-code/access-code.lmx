@@ -2,7 +2,7 @@
 <Paragraph fontSize="20" paddingBottom="4"><Text textColor="#0b0d0c">SODMUN</Text></Paragraph>
 <Paragraph fontSize="12" paddingBottom="0"><Text textColor="#1a7d45">SODMUN V · {data.committee}</Text></Paragraph>
 <H1>Your access code</H1>
-<Paragraph>You’re registered for SODMUN V as <Strong>{data.delegation}</Strong>. Use this code with your email to sign in to the conference portal, where you’ll find committee chat, announcements, POIs and the schedule.</Paragraph>
+<Paragraph>You’re registered for SODMUN V as <Strong>{data.delegation}</Strong> in <Strong>{data.committeeName}</Strong>. Use this code with your email to sign in to the conference portal, where you’ll find committee chat, announcements, E-POI chits and resolutions.</Paragraph>
 <Paragraph align="center" fontSize="28" blockColor="#f1f3f0" blockBorderRadius="12" paddingTop="16" paddingBottom="16"><Strong>{data.accessCode}</Strong></Paragraph>
 <Paragraph align="center" fontSize="12"><Text textColor="#69716c">Not case sensitive. The dash is optional.</Text></Paragraph>
 <Button href="{data.signInLink}" align="center" fontSize="15">Sign in to the portal</Button>
