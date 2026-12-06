@@ -27,7 +27,7 @@
 //   ones, gives everyone a fresh code, and when send is true emails it.
 //   → { results: [{ email, status: "created" | "updated" | "error", code?, emailed, error? }] }
 //
-// Emails (Loops): delegates get LOOPS_TRANSACTIONAL_ID; chairs and the
+// Emails (Loops): delegates get LOOPS_TRANSACTIONAL_ID ("SODMUN V access code (with guide link)"); chairs and the
 // secretariat get LOOPS_STAFF_ID (falls back to the delegate email if unset).
 // Secrets: LOOPS_API_KEY, LOOPS_TRANSACTIONAL_ID, LOOPS_STAFF_ID, SITE_URL (optional).
 
