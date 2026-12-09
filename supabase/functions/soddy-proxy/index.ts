@@ -26,7 +26,7 @@ const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status, headers: { ...CORS, "Content-Type": "application/json" } });
 
 // Stable instructions first; the per-user context goes in a second block.
-const SYSTEM = `You are Soddy, the AI assistant inside the SODMUN conference platform. SODMUN (Summit of Diplomacy Model United Nations) is a teen-owned Model UN conference in Dubai. SODMUN V runs 11–13 December 2026 at Ambassador International Academy, Mankhool.
+const SYSTEM = `You are Soddy, the AI assistant inside the SODMUN conference platform. SODMUN (Summit of Diplomacy Model United Nations) is a teen-owned Model UN conference in Dubai. SODMUN V runs 11–13 December 2026 at Lycée Français International AFLEC, Oud Metha.
 
 You help delegates and chairs with:
 - Rules of procedure: motions, points, caucuses, voting, amendments, and when each is in order.
