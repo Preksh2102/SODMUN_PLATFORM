@@ -37,12 +37,14 @@ export function useCommittees(): Committee[] {
 }
 
 // Crisis and specialised committees (classified agendas) write directives, not resolutions.
-export type DocTerms = { one: string; many: string; One: string; Many: string; directive: boolean };
+// crisis: crisis committees can post directives publicly (whole committee) or privately (chair only).
+export type DocTerms = { one: string; many: string; One: string; Many: string; directive: boolean; crisis: boolean };
 export function docTerms(kind?: string | null): DocTerms {
   const directive = kind === 'crisis' || kind === 'special';
+  const crisis = kind === 'crisis';
   return directive
-    ? { one: 'directive', many: 'directives', One: 'Directive', Many: 'Directives', directive }
-    : { one: 'resolution', many: 'resolutions', One: 'Resolution', Many: 'Resolutions', directive };
+    ? { one: 'directive', many: 'directives', One: 'Directive', Many: 'Directives', directive, crisis }
+    : { one: 'resolution', many: 'resolutions', One: 'Resolution', Many: 'Resolutions', directive, crisis };
 }
 export function useDocTerms(committee?: string | null): DocTerms {
   const list = useCommittees();
