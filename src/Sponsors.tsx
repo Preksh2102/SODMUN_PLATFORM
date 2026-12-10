@@ -156,17 +156,17 @@ function SponsorCard({ sponsor, audience, onClose }: { sponsor: Sponsor; audienc
 }
 
 const CSS = `
-.sp-strip { flex:none; height:${STRIP_H}px; width:100%; display:flex; align-items:center; justify-content:center; gap:12px; padding:0 14px; border:0; background:linear-gradient(90deg, #0c3a20 0%, #12592f 50%, #0c3a20 100%); box-shadow:inset 0 -1px 0 rgba(0,0,0,.25); color:#e6f4ea; font:500 12.5px/1 var(--sans); cursor:pointer; overflow:hidden; position:relative; z-index:20; transition:filter .2s; }
+.sp-strip { flex:none; height:${STRIP_H}px; width:100%; display:flex; align-items:center; justify-content:center; gap:12px; padding:0 14px; border:0; background:linear-gradient(90deg, #0a2e1a 0%, #0f4626 50%, #0a2e1a 100%); box-shadow:inset 0 -1px 0 rgba(0,0,0,.25); color:#d3e8da; font:500 12.5px/1 var(--sans); cursor:pointer; overflow:hidden; position:relative; z-index:20; transition:filter .2s; }
 .sp-strip:hover { filter:brightness(1.12); }
 .sp-strip:focus-visible { outline:2px solid #fff; outline-offset:-3px; }
 .sp-label { flex:none; font:500 9.5px/1 var(--mono); letter-spacing:.16em; text-transform:uppercase; color:rgba(185,245,208,.7); }
 .sp-slot { min-width:0; display:flex; overflow:hidden; height:100%; align-items:center; }
 .sp-item { display:flex; align-items:center; gap:8px; min-width:0; white-space:nowrap; animation:sp-in .45s var(--ease-out) both; }
 .sp-chip { flex:none; height:22px; display:flex; align-items:center; padding:0 8px; border-radius:7px; background:rgba(3,20,10,.45); }
-.sp-item b { font-weight:600; font-size:12px; color:#e6f4ea; letter-spacing:.01em; }
+.sp-item b { font-weight:600; font-size:12px; color:#d3e8da; letter-spacing:.01em; }
 .sp-logo { display:block; height:16px; width:auto; }
-.sp-logo--uforce { height:20px; filter:brightness(1.8) contrast(1.1); }
-.sp-line { overflow:hidden; text-overflow:ellipsis; font-weight:500; color:#e6f4ea; }
+.sp-logo--uforce { height:20px; filter:brightness(1.5) contrast(1.05); }
+.sp-line { overflow:hidden; text-overflow:ellipsis; font-weight:500; color:#d3e8da; }
 .sp-sep { display:none; }
 .sp-arrow { color:rgba(230,244,234,.75); transition:transform .2s; }
 .sp-strip:hover .sp-arrow { transform:translateX(3px); }
