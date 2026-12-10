@@ -682,7 +682,7 @@ It will say “${REMOVED_TEXT}”`)) return;
 }
 
 const CSS = `
-  .wa { display:grid; grid-template-columns:minmax(300px, 380px) minmax(0, 1fr); height:100dvh; min-height:0; background:var(--bg); }
+  .wa { display:grid; grid-template-columns:minmax(300px, 380px) minmax(0, 1fr); height:calc(100dvh - var(--strip-h, 0px)); min-height:0; background:var(--bg); }
 
   /* list */
   .wa-list { display:flex; flex-direction:column; min-height:0; min-width:0; border-right:1px solid var(--border); background:var(--bg-2); }
@@ -791,7 +791,7 @@ const CSS = `
 
   /* phone: list and conversation are separate screens */
   @media (max-width: 768px) {
-    .wa { grid-template-columns:minmax(0, 1fr); height:calc(100dvh - 60px - env(safe-area-inset-bottom)); }
+    .wa { grid-template-columns:minmax(0, 1fr); height:calc(100dvh - 60px - env(safe-area-inset-bottom) - var(--strip-h, 0px)); }
     .wa-chat { display:none; }
     .wa.is-open .wa-list { display:none; }
     .wa.is-open .wa-chat { display:flex; }

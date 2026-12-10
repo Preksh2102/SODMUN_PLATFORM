@@ -272,7 +272,7 @@ export default function SpeakersTimer() {
   };
 
   return (
-    <div className="st" style={{ height: '100dvh', display: 'flex', background: 'var(--bg-base)', fontFamily:'var(--sans)', overflow: 'hidden' }}>
+    <div className="st" style={{ height: 'calc(100dvh - var(--strip-h, 0px))', display: 'flex', background: 'var(--bg-base)', fontFamily:'var(--sans)', overflow: 'hidden' }}>
       <style>{`
 
         .timer-btn {
@@ -342,7 +342,7 @@ export default function SpeakersTimer() {
         .st-import:hover:not(:disabled) { background:rgba(var(--tint),0.10); color:var(--text-primary); }
         .st-import:disabled { opacity:.5; cursor:default; }
         @media (max-width: 768px) {
-          .st { flex-direction: column-reverse; height: auto !important; min-height: calc(100dvh - 60px); overflow: visible !important; }
+          .st { flex-direction: column-reverse; height: auto !important; min-height: calc(100dvh - 60px - var(--strip-h, 0px)); overflow: visible !important; }
           .st > aside { width: 100% !important; max-height: none; border-right: 0 !important; border-top: 1px solid var(--border); padding-bottom: 90px !important; }
           .st > main, .st > section, .st > div:not(.st-keep) { min-height: 70vh; }
         }

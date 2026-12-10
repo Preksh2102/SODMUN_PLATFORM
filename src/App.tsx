@@ -22,6 +22,7 @@ import ThemeSwitch from './ThemeSwitch';
 import { isAdminRole, displayName as personName, roleLabel } from './people';
 import { useDocTerms } from './committees';
 import { useSoddyStatus } from './soddy';
+import SponsorStrip, { STRIP_H } from './Sponsors';
 
 // ─── TYPES ────────────────────────────────────────────────────────────────────
 interface Notification {
@@ -412,9 +413,10 @@ const AppShell = () => {
   };
 
   const sidebarW = collapsed ? 68 : 240;
+  const showStrip = !!user && location.pathname !== '/login';
 
   return (
-    <div style={{ display:'flex', height:'100dvh', width:'100vw', overflow:'hidden', background:'var(--bg-base)', fontFamily:'var(--sans)' }}>
+    <div style={{ display:'flex', height:'100dvh', width:'100vw', overflow:'hidden', background:'var(--bg-base)', fontFamily:'var(--sans)', ['--strip-h' as any]: showStrip ? `${STRIP_H}px` : '0px' }}>
       <style>{`
         /* ── Nav item (website-style: quiet text, green active rail) ── */
         .nav-item { display:flex; align-items:center; gap:11px; padding:9px 12px; border-radius:10px; font-size:13.5px; font-weight:400; color:var(--text-muted); cursor:pointer; transition:color .3s var(--ease), background .3s var(--ease); border:0; margin-bottom:2px; white-space:nowrap; position:relative; user-select:none; letter-spacing:-0.005em; }
@@ -745,7 +747,9 @@ const AppShell = () => {
       )}
 
       {/* ═══ MAIN ═══════════════════════════════════════════════════════════════ */}
-      <main style={{ flex:1, minWidth:0, height:'100dvh', overflowY:'auto', position:'relative', transition:'all 0.22s' }}>
+      <div style={{ flex:1, minWidth:0, height:'100dvh', display:'flex', flexDirection:'column' }}>
+      {showStrip && <SponsorStrip audience={isAdminRole(role) ? 'admin' : isChair ? 'chair' : 'delegate'} />}
+      <main style={{ flex:1, minWidth:0, minHeight:0, overflowY:'auto', position:'relative', transition:'all 0.22s' }}>
         <Routes>
           <Route path="/login"        element={<Login />} />
           <Route path="/"              element={<ProtectedRoute><Dashboard /></ProtectedRoute>} />
@@ -760,6 +764,7 @@ const AppShell = () => {
           <Route path="*"              element={<Navigate to="/" replace />} />
         </Routes>
       </main>
+      </div>
 
       {/* ═══ BOTTOM TAB BAR — mobile only ════════════════════════════════════════ */}
       {user && isMobile && (
