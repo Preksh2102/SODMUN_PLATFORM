@@ -10,7 +10,7 @@ import DelegateAccess from './DelegateAccess';
 import { displayName, roleLabel, nameWithRole } from './people';
 import { useDocTerms } from './committees';
 import { ChairSoddyCard } from './SoddySwitch';
-import DoomsdayEgg from './egg/DoomsdayEgg';
+import ChainedGame from './ChainedGame';
 
 const ANNOUNCEMENTS_ROOM = '__announcements__';
 const START = new Date('2026-12-11T08:00:00+04:00');
@@ -95,7 +95,7 @@ export default function Dashboard() {
 
   return (
     <div className="container db" style={{ position: 'relative' }}>
-      <DoomsdayEgg />
+      <ChainedGame />
       <style>{CSS}</style>
 
       <header className="db-hero">
