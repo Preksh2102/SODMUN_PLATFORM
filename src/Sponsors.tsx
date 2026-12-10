@@ -6,7 +6,7 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 
 export type Audience = 'delegate' | 'chair' | 'admin';
-export const STRIP_H = 28;
+export const STRIP_H = 32;
 
 type Copy = {
   title: string;
@@ -16,14 +16,14 @@ type Copy = {
   cta: { label: string; href: string };
   alt?: { label: string; href: string };
 };
-// does: a few plain words in the strip. invert: logo is light-on-transparent, so flip it in light mode.
-type Sponsor = { id: string; name: string; tier: string; does: string; logo?: string; invert?: boolean; copy: (a: Audience) => Copy };
+// does: a few plain words shown in the strip next to the logo.
+type Sponsor = { id: string; name: string; tier: string; does: string; logo?: string; copy: (a: Audience) => Copy };
 
 const WHATSAPP = 'https://wa.me/16696006924?text=Hi%20Fulminare';
 
 const SPONSORS: Sponsor[] = [
   {
-    id: 'fulminare', name: 'Fulminare', tier: 'Official AI partner', does: 'AI that does the work for you', logo: '/sponsors/fulminare.png', invert: true,
+    id: 'fulminare', name: 'Fulminare', tier: 'Official AI partner', does: 'AI that does the work for you', logo: '/sponsors/fulminare.png',
     copy: (a) => {
       const alt = { label: 'Text “Hi Fulminare” on WhatsApp', href: WHATSAPP };
       if (a === 'chair') return {
@@ -106,7 +106,7 @@ export default function SponsorStrip({ audience }: { audience: Audience }) {
         <span className="sp-label">Sponsored by</span>
         <span className="sp-slot" aria-live="polite">
           <span className="sp-item" key={s.id}>
-            {s.logo ? <img className={`sp-logo sp-logo--${s.id}${s.invert ? ' sp-logo--invert' : ''}`} src={s.logo} alt={s.name} /> : <b>{s.name}</b>}
+            <span className="sp-chip">{s.logo ? <img className={`sp-logo sp-logo--${s.id}`} src={s.logo} alt={s.name} /> : <b>{s.name}</b>}</span>
             <span className="sp-sep" aria-hidden="true">·</span>
             <span className="sp-line">{s.does}</span>
             <span className="sp-arrow" aria-hidden="true">→</span>
@@ -156,30 +156,29 @@ function SponsorCard({ sponsor, audience, onClose }: { sponsor: Sponsor; audienc
 }
 
 const CSS = `
-.sp-strip { flex:none; height:${STRIP_H}px; width:100%; display:flex; align-items:center; justify-content:center; gap:10px; padding:0 14px; border:0; border-bottom:1px solid var(--border); background:var(--bg-sidebar, var(--bg-elevated)); color:var(--text-secondary); font:500 11.5px/1 var(--sans); cursor:pointer; overflow:hidden; position:relative; z-index:20; transition:background .2s; }
-.sp-strip:hover { background:var(--accent-soft); }
-.sp-strip:focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-.sp-label { flex:none; font:500 9.5px/1 var(--mono); letter-spacing:.14em; text-transform:uppercase; color:var(--text-muted); }
+.sp-strip { flex:none; height:${STRIP_H}px; width:100%; display:flex; align-items:center; justify-content:center; gap:12px; padding:0 14px; border:0; background:linear-gradient(90deg, #0b3f22 0%, #157a40 32%, #22a457 50%, #157a40 68%, #0b3f22 100%); box-shadow:inset 0 -1px 0 rgba(0,0,0,.25), 0 1px 0 rgba(79,216,138,.25); color:#fff; font:500 12.5px/1 var(--sans); cursor:pointer; overflow:hidden; position:relative; z-index:20; transition:filter .2s; }
+.sp-strip::after { content:''; position:absolute; top:0; bottom:0; left:-40%; width:30%; background:linear-gradient(100deg, transparent, rgba(255,255,255,.22), transparent); transform:skewX(-20deg); animation:sp-shine 6s ease-in-out infinite; pointer-events:none; }
+@keyframes sp-shine { 0%, 55% { left:-40%; } 100% { left:130%; } }
+.sp-strip:hover { filter:brightness(1.1); }
+.sp-strip:focus-visible { outline:2px solid #fff; outline-offset:-3px; }
+.sp-label { flex:none; font:600 9.5px/1 var(--mono); letter-spacing:.16em; text-transform:uppercase; color:#b9f5d0; }
 .sp-slot { min-width:0; display:flex; overflow:hidden; height:100%; align-items:center; }
-.sp-item { display:flex; align-items:center; gap:7px; min-width:0; white-space:nowrap; animation:sp-in .45s var(--ease-out) both; }
-.sp-item b { font-weight:600; color:var(--text-primary); }
-.sp-logo { display:block; height:18px; width:auto; }
-.sp-logo--uforce { height:22px; margin:-2px 0; }
-:root[data-theme="dark"] .sp-logo--uforce { filter:brightness(1.7) contrast(1.1); }
-@media (prefers-color-scheme: dark) { :root:not([data-theme="light"]) .sp-logo--uforce { filter:brightness(1.7) contrast(1.1); } }
-:root[data-theme="light"] .sp-logo--invert { filter:invert(1) hue-rotate(180deg); }
-@media (prefers-color-scheme: light) { :root:not([data-theme="dark"]) .sp-logo--invert { filter:invert(1) hue-rotate(180deg); } }
-.sp-line { overflow:hidden; text-overflow:ellipsis; }
-.sp-sep { color:var(--text-muted); }
-.sp-arrow { color:var(--accent); transition:transform .2s; }
+.sp-item { display:flex; align-items:center; gap:8px; min-width:0; white-space:nowrap; animation:sp-in .45s var(--ease-out) both; }
+.sp-chip { flex:none; height:22px; display:flex; align-items:center; padding:0 8px; border-radius:7px; background:rgba(3,20,10,.55); box-shadow:inset 0 0 0 1px rgba(185,245,208,.18); }
+.sp-item b { font-weight:700; font-size:12px; color:#fff; letter-spacing:.01em; }
+.sp-logo { display:block; height:16px; width:auto; }
+.sp-logo--uforce { height:20px; filter:brightness(1.8) contrast(1.1); }
+.sp-line { overflow:hidden; text-overflow:ellipsis; font-weight:600; color:#fff; text-shadow:0 1px 0 rgba(0,0,0,.2); }
+.sp-sep { display:none; }
+.sp-arrow { color:#fff; font-weight:700; transition:transform .2s; }
 .sp-strip:hover .sp-arrow { transform:translateX(3px); }
 .sp-dots { flex:none; display:flex; gap:4px; }
-.sp-dots i { width:4px; height:4px; border-radius:99px; background:var(--border-strong, var(--border)); transition:background .3s, width .3s; }
-.sp-dots i.on { width:10px; background:var(--accent); }
+.sp-dots i { width:5px; height:5px; border-radius:99px; background:rgba(255,255,255,.35); transition:background .3s, width .3s; }
+.sp-dots i.on { width:12px; background:#fff; }
 @keyframes sp-in { from { opacity:0; transform:translateY(8px); } }
 @media (max-width: 520px) { .sp-strip { justify-content:flex-start; gap:8px; } .sp-dots { margin-left:auto; } }
 @media (max-width: 380px) { .sp-label { display:none; } }
-@media (prefers-reduced-motion: reduce) { .sp-item { animation:none; } }
+@media (prefers-reduced-motion: reduce) { .sp-item, .sp-strip::after { animation:none; } }
 
 .sp-overlay { position:fixed; inset:0; z-index:9000; display:grid; place-items:center; padding:16px; background:rgba(4,6,5,.55); backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px); animation:sp-fade .2s ease both; }
 @keyframes sp-fade { from { opacity:0; } }
