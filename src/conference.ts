@@ -10,7 +10,7 @@ export const VENUE = 'Lycée Français International AFLEC, Oud Metha';
 export const COMMITTEE_ROOMS: Record<string, string> = {
   GA1:        'Room A122',   // 31 seats
   GA2:        'Room A038',   // 31 seats
-  UNSC:       'Committee room',   // no room given yet
+  UNSC:       'Room A027',
   UNHRC:      'Room A113',   // 32 seats
   UNCSW:      'Room A120',   // 29 seats
   IAEA:       'Room A118',   // 27 seats
