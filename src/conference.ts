@@ -5,29 +5,29 @@
 export const VENUE = 'Lycée Français International AFLEC, Oud Metha';
 
 // ── Committee rooms ──────────────────────────────────────────────────────
-// Where each committee sits. Shown in place of "Committee room" on that
-// committee's schedule.
+// Where each committee sits (SODMUN V room allocations). Shown on that
+// committee's schedule and on its members' home screen.
 export const COMMITTEE_ROOMS: Record<string, string> = {
-  GA1:        'Committee room',
-  GA2:        'Committee room',
-  UNSC:       'Committee room',
-  UNHRC:      'Committee room',
-  UNCSW:      'Committee room',
-  IAEA:       'Committee room',
-  CCPCJ:      'Committee room',
-  IPC:        'Committee room',
-  'UNODC Jr': 'Committee room',
-  'UNSC Jr':  'Committee room',
-  CSC:        'Committee room',
-  TWH:        'Committee room',
-  Doomsday:   'Committee room',
-  FCC:        'Committee room',
-  FIFA:       'Committee room',
-  HP:         'Committee room',
-  UKFC:       'Committee room',
-  ICC:        'Committee room',
-  ES:         'Committee room',
-  F1:         'Committee room',
+  GA1:        'Room A122',   // 31 seats
+  GA2:        'Room A038',   // 31 seats
+  UNSC:       'Committee room',   // no room given yet
+  UNHRC:      'Room A113',   // 32 seats
+  UNCSW:      'Room A120',   // 29 seats
+  IAEA:       'Room A118',   // 27 seats
+  CCPCJ:      'Room A119',   // 28 seats
+  IPC:        'Room A137',   // 26 seats
+  'UNODC Jr': 'Room A112',   // 33 seats
+  'UNSC Jr':  'Room A124',   // 29 seats
+  CSC:        'Room A132',   // 29 seats
+  TWH:        'Room A130',   // 26 seats
+  Doomsday:   'Room A123',   // 32 seats
+  FCC:        'Room A131',   // 28 seats
+  FIFA:       'Room A142',   // 28 seats
+  HP:         'Room A129',   // 30 seats
+  UKFC:       'Room A028',   // big table
+  ICC:        'Room A136',   // 28 seats
+  ES:         'Room A133',   // 30 seats (takes tables from ICC)
+  F1:         'Room A121',   // 27 seats
 };
 /** Shown to people with no committee room of their own (Secretariat, admins). */
 export const DEFAULT_ROOM = 'Committee rooms';

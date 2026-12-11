@@ -5,7 +5,7 @@ import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { supabase } from './api';
 import { useAuth } from './AuthContext';
-import { DAYS, VENUE } from './conference';
+import { DAYS, VENUE, COMMITTEE_ROOMS } from './conference';
 import DelegateAccess from './DelegateAccess';
 import { displayName, roleLabel, nameWithRole } from './people';
 import { useDocTerms } from './committees';
@@ -80,6 +80,7 @@ export default function Dashboard() {
   const todayIso = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Dubai' });
   const today = DAYS.find(d => d.date === todayIso);
   const daysLeft = Math.ceil((START.getTime() - Date.now()) / 86400000);
+  const myRoom = profile?.committee ? COMMITTEE_ROOMS[profile.committee]?.startsWith('Room ') ? COMMITTEE_ROOMS[profile.committee] : null : null;
 
   const tiles = isChair
     ? [
@@ -103,7 +104,7 @@ export default function Dashboard() {
           <p className="page-head__eyebrow">{greeting} · {profile ? roleLabel(profile) : '…'}{profile?.committee ? ` · ${profile.committee}` : ''}</p>
           <h1 className="db-title">{profile ? displayName(profile) : ' '}</h1>
           <p className="page-head__sub">
-            {daysLeft > 0 ? `SODMUN V starts in ${daysLeft} day${daysLeft === 1 ? '' : 's'} · ${VENUE}` : today ? `${today.label} of SODMUN V · ${VENUE}` : `SODMUN V · ${VENUE}`}
+            {daysLeft > 0 ? `SODMUN V starts in ${daysLeft} day${daysLeft === 1 ? '' : 's'}` : today ? `${today.label} of SODMUN V` : 'SODMUN V'}{myRoom ? ` · ${myRoom}` : ''} · {VENUE}
           </p>
         </div>
         <div className="db-actions">
