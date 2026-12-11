@@ -1,16 +1,19 @@
-// Sodello — push-to-talk for the SODMUN tech team.
-// Two people, one WebRTC audio link (DTLS-SRTP encrypted). Signalling goes over
-// a Supabase Realtime broadcast channel, sealed with the team key, so only
-// someone with the password can set up a call. On the same Wi-Fi the audio
-// flows directly between the two devices.
+// Sodello — the SODMUN Sec channel. One shared push-to-talk room: anyone who
+// opens it joins (no password, no names), holds the button, and everyone hears them.
+//
+// Every device links directly to every other (WebRTC mesh, DTLS-SRTP
+// encrypted). Signalling rides a Supabase Realtime broadcast channel.
+// Alerts: when someone starts talking, /api/talk sends a Web Push to every
+// device that turned alerts on, so you hear about it with the app closed.
 
 import './style.css';
 import { createClient, type RealtimeChannel } from '@supabase/supabase-js';
-import { unlock, exportKey, importKey, seal, open, safetyCode } from './crypto';
+import { channelKey, seal, open, pushToken } from './crypto';
 
-const USERS: Record<string, string> = { aaravriyer193: 'Aarav', prekshgala: 'Preksh' };
 const ICE: RTCIceServer[] = [{ urls: ['stun:stun.l.google.com:19302', 'stun:stun1.l.google.com:19302'] }];
-const STORE = 'sodello_session';
+const VAPID_PUBLIC = 'BNYQxeVllteJYGgiL0Zt_KPqE6XKFk9Q2DCndzy9CINmdUEob2ubff46BMtpj6Ofp9w-khAFpt4GTE-OyFOSJ6Y';
+const b64url = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - s.length % 4) % 4)), c => c.charCodeAt(0));
+const HELLO_MS = 15000, HEAL_MS = 5000, RETRY_MS = 12000, FORGET_MS = 45000, PUSH_GAP_MS = 30000;
 
 const supabase = createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env.VITE_SUPABASE_ANON_KEY, {
   auth: { persistSession: false, autoRefreshToken: false },
@@ -19,92 +22,74 @@ const supabase = createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
 const app = $('#app');
+const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const standalone = matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone === true;
 
-/* ── Login ─────────────────────────────────────────────────────────── */
-function showLogin(error = '') {
-  app.innerHTML = `
-    <main class="login">
-      <div class="brand"><span class="brand__dot"></span>sodello</div>
-      <p class="login__sub">Push-to-talk for the tech team.</p>
-      <form class="card" autocomplete="on">
-        <label><span>Username</span><input name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required /></label>
-        <label><span>Password</span><input name="password" type="password" autocomplete="current-password" required /></label>
-        <p class="err" role="alert">${error}</p>
-        <button type="submit" class="btn">Sign in</button>
-      </form>
-      <p class="fine">End-to-end encrypted · works best on the same Wi-Fi</p>
-    </main>`;
-  const form = $<HTMLFormElement>('form');
-  form.onsubmit = async (e) => {
-    e.preventDefault();
-    const fd = new FormData(form);
-    const username = String(fd.get('username') || '').trim().toLowerCase();
-    const password = String(fd.get('password') || '');
-    const btn = $<HTMLButtonElement>('.btn'); btn.disabled = true; btn.textContent = 'Checking…';
-    const key = USERS[username] ? await unlock(password) : null;
-    if (!key) { showLogin('Wrong username or password.'); return; }
-    try { localStorage.setItem(STORE, JSON.stringify({ username, key: await exportKey(key) })); } catch {}
-    start(username, key);
-  };
-}
+// Service worker (alerts + installable app)
+const swReady: Promise<ServiceWorkerRegistration | null> = 'serviceWorker' in navigator
+  ? navigator.serviceWorker.register('/sw.js').then(() => navigator.serviceWorker.ready).catch(() => null)
+  : Promise.resolve(null);
 
-/* ── Talk screen ───────────────────────────────────────────────────── */
-type Sig = { from: string; sid: string; to?: string; kind: 'hello' | 'hi' | 'offer' | 'answer' | 'ice' | 'bye' | 'kick'; data?: any };
+/* ── The channel ───────────────────────────────────────────────────── */
+type Kind = 'hello' | 'hi' | 'offer' | 'answer' | 'ice' | 'bye' | 'kick';
+type Sig = { sid: string; to?: string; kind: Kind; data?: any };
+type Peer = {
+  sid: string; pc: RTCPeerConnection | null; dc: RTCDataChannel | null; ice: RTCIceCandidateInit[];
+  talking: boolean; lastTry: number; lastSeen: number; audio: HTMLAudioElement; level: () => number;
+};
 
-async function start(me: string, key: CryptoKey) {
-  const other = Object.keys(USERS).find(u => u !== me)!;
-  const sid = crypto.randomUUID();
-  let peerSid: string | null = null;
-  let pc: RTCPeerConnection | null = null;
-  let dc: RTCDataChannel | null = null;
-  let pendingIce: RTCIceCandidateInit[] = [];
-  let talking = false, peerTalking = false, mic: MediaStream | null = null;
+async function join(key: CryptoKey) {
+  const me = crypto.randomUUID();
+  const token = await pushToken(key);
+  const peers = new Map<string, Peer>();
   let channel: RealtimeChannel;
-  let lastTry = 0;   // when we last started setting up a call
+  let talking = false, mic: MediaStream | null = null, lastHello = 0, lastPush = 0, subscribed = false;
+  let myEndpoint: string | null = null;
 
   app.innerHTML = `
     <main class="talk">
       <header class="top">
         <div class="brand brand--sm"><span class="brand__dot"></span>sodello</div>
-        <button class="link" id="logout">Sign out</button>
+        <button class="link" id="logout">Leave</button>
       </header>
       <section class="peer">
         <span class="status" id="status"><i></i><b id="statusText">Connecting…</b></span>
-        <h1 id="peerName">${USERS[other]}</h1>
-        <p id="hint">Waiting for ${USERS[other]} to open Sodello</p>
+        <h1>Sec channel</h1>
+        <p id="hint"></p>
       </section>
       <section class="ptt-wrap">
         <div class="rings" id="rings"><span></span><span></span><span></span></div>
-        <button class="ptt" id="ptt" aria-label="Hold to talk" disabled>
+        <button class="ptt" id="ptt" aria-label="Hold to talk">
           <svg viewBox="0 0 24 24" width="46" height="46" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="2.5" width="6" height="12" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3.5"/></svg>
           <span id="pttLabel">Hold to talk</span>
         </button>
         <div class="meter"><i id="meter"></i></div>
       </section>
       <footer class="foot">
-        <span>Signed in as <b>${USERS[me]}</b></span>
-        <span id="safety" title="Both phones should show the same code">Encrypted</span>
+        <button class="alerts" id="alerts" type="button"><i></i><span id="alertsText">Alerts</span></button>
+        <span id="who"></span>
       </footer>
-      <audio id="remote" autoplay playsinline></audio>
+      <p class="tip" id="tip" hidden></p>
+      <div id="audios" hidden></div>
     </main>`;
 
-  const remote = $<HTMLAudioElement>('#remote');
   const ptt = $<HTMLButtonElement>('#ptt');
-  const setStatus = (text: string, cls: string, hint = '') => {
-    $('#status').className = `status ${cls}`; $('#statusText').textContent = text;
-    $('#hint').textContent = hint + (!mic && cls !== 'is-bad' ? ' · Your mic is blocked, so you can listen but not talk' : '');
-    ptt.disabled = cls !== 'is-live';
-  };
+  const audios = $('#audios');
 
-  // Mic (asked once; stays muted unless the button is held)
+  // Mic (asked once; muted unless the button is held)
   try {
     mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
     mic.getAudioTracks().forEach(t => (t.enabled = false));
   } catch {
-    setStatus('No microphone', 'is-bad', 'Allow microphone access in your browser settings, then reload.');
+    mic = null;
+    if (import.meta.env.DEV && location.search.includes('fakemic')) {   // local testing only: a test tone as the mic
+      const tac = new AudioContext(), osc = tac.createOscillator(), dst = tac.createMediaStreamDestination();
+      osc.frequency.value = 440; osc.connect(dst); osc.start();
+      mic = dst.stream; mic.getAudioTracks().forEach(t => (t.enabled = false));
+    }
   }
 
-  // Short radio chirps
+  /* sound */
   let ac: AudioContext | null = null;
   const chirp = (up: boolean) => {
     try {
@@ -115,9 +100,6 @@ async function start(me: string, key: CryptoKey) {
       o.connect(g).connect(ac.destination); o.start(t); o.stop(t + 0.13);
     } catch {}
   };
-
-  // Level meter (mine while talking, theirs while they talk)
-  const meter = $('#meter');
   const levelOf = (stream: MediaStream) => {
     try {
       ac ??= new AudioContext();
@@ -128,178 +110,271 @@ async function start(me: string, key: CryptoKey) {
     } catch { return () => 0; }
   };
   const micLevel = mic ? levelOf(mic) : () => 0;
-  let remoteLevel = () => 0;
+  const meter = $('#meter');
   (function loop() {
-    const l = talking ? micLevel() : peerTalking ? remoteLevel() : 0;
+    let l = 0;
+    if (talking) l = micLevel(); else for (const p of peers.values()) if (p.talking) l = Math.max(l, p.level());
     meter.style.transform = `scaleX(${Math.min(1, l * 2.2).toFixed(3)})`;
     requestAnimationFrame(loop);
   })();
 
-  // Keep the screen awake while the app is open
+  /* staying alive in the background */
   let lock: any = null;
   const wake = async () => { try { lock = await (navigator as any).wakeLock?.request('screen'); } catch {} };
-  wake(); document.addEventListener('visibilitychange', () => { if (!document.hidden) wake(); });
+  wake();
+  if ('mediaSession' in navigator) {
+    navigator.mediaSession.metadata = new MediaMetadata({ title: 'Sec channel · live', artist: 'Sodello', artwork: [{ src: '/icon-512.png', sizes: '512x512', type: 'image/png' }] });
+    navigator.mediaSession.playbackState = 'playing';
+  }
 
   /* signalling */
-  const send = async (kind: Sig['kind'], data?: any, to?: string) => {
-    const box = await seal(key, { from: me, sid, to, kind, data } satisfies Sig);
-    channel?.send({ type: 'broadcast', event: 'sig', payload: box });
+  const send = async (kind: Kind, data?: any, to?: string) => {
+    if (!channel) return;
+    const box = await seal(key, { sid: me, to, kind, data } satisfies Sig);
+    channel.send({ type: 'broadcast', event: 'sig', payload: box });
   };
+  const hello = () => { lastHello = Date.now(); send('hello'); };
 
-  const closePc = () => {
-    try { dc?.close(); } catch {} try { pc?.close(); } catch {}
-    pc = null; dc = null; pendingIce = []; peerTalking = false; setTalkingUi();
-  };
-
-  const wireDc = (ch: RTCDataChannel) => {
-    dc = ch;
-    ch.onmessage = (e) => {
-      const m = JSON.parse(e.data);
-      if (m.t === 'ptt') { peerTalking = !!m.on; chirp(peerTalking); setTalkingUi(); }
-    };
-    ch.onopen = () => { if (talking) ch.send(JSON.stringify({ t: 'ptt', on: true })); };
-  };
-
-  const newPc = () => {
-    closePc();
-    const p = new RTCPeerConnection({ iceServers: ICE, bundlePolicy: 'max-bundle' });
-    pc = p;
-    mic?.getAudioTracks().forEach(t => p.addTrack(t, mic!));
-    p.onicecandidate = (e) => { if (e.candidate && peerSid) send('ice', e.candidate.toJSON(), peerSid); };
-    p.ontrack = (e) => {
-      const s = e.streams[0] || new MediaStream([e.track]);
-      remote.srcObject = s; remote.play().catch(() => {});
-      remoteLevel = levelOf(s);
-    };
-    p.ondatachannel = (e) => wireDc(e.channel);
-    p.onconnectionstatechange = async () => {
-      const st = p.connectionState;
-      if (p !== pc) return;
-      if (st === 'connected') {
-        setStatus('Live', 'is-live', `You and ${USERS[other]} are connected`);
-        try { $('#safety').textContent = `Safety code ${await safetyCode(p.localDescription!.sdp, p.remoteDescription!.sdp)}`; } catch {}
-      } else if (st === 'connecting' || st === 'new') setStatus('Connecting…', 'is-wait', `Linking up with ${USERS[other]}`);
-      else if (st === 'disconnected') setStatus('Reconnecting…', 'is-wait', 'Signal dropped, trying again');
-      else if (st === 'failed') { setStatus('Reconnecting…', 'is-wait', 'Signal dropped, trying again'); reconnect(); }
-    };
+  const getPeer = (sid: string) => {
+    let p = peers.get(sid);
+    if (!p) {
+      const audio = document.createElement('audio'); audio.autoplay = true; (audio as any).playsInline = true; audios.append(audio);
+      p = { sid, pc: null, dc: null, ice: [], talking: false, lastTry: 0, lastSeen: Date.now(), audio, level: () => 0 };
+      peers.set(sid, p);
+    }
     return p;
   };
+  const closePc = (p: Peer) => { try { p.dc?.close(); } catch {} try { p.pc?.close(); } catch {} p.pc = null; p.dc = null; p.ice = []; p.talking = false; };
+  const forget = (sid: string) => { const p = peers.get(sid); if (!p) return; closePc(p); p.audio.remove(); peers.delete(sid); render(); };
+  const leads = (p: Peer) => me < p.sid;   // in each pair, the same side always makes the offer
 
-  if (import.meta.env.DEV) (window as any).__sodello = { get pc() { return pc; }, get peerSid() { return peerSid; }, get dc() { return dc; } };
-
-  const leader = me < other;   // the same person always makes the offer
-  const call = async () => {
-    lastTry = Date.now();
-    const p = newPc();
-    wireDc(p.createDataChannel('ptt', { ordered: true }));
-    const offer = await p.createOffer();
-    await p.setLocalDescription(offer);
-    send('offer', p.localDescription, peerSid!);
+  const wireDc = (p: Peer, ch: RTCDataChannel) => {
+    p.dc = ch;
+    ch.onmessage = (e) => {
+      try {
+        const m = JSON.parse(e.data);
+        if (m.t === 'ptt' && p.talking !== !!m.on) {
+          p.talking = !!m.on; chirp(p.talking); render();
+          if (p.talking) localAlert();
+        }
+      } catch {}
+    };
+    ch.onopen = () => { if (talking) ch.send(JSON.stringify({ t: 'ptt', on: true })); render(); };
+    ch.onclose = () => { p.talking = false; render(); };
   };
-  const reconnect = () => { if (!peerSid) return; if (leader) call(); else send('kick', null, peerSid); };
 
-  const meet = (theirSid: string) => {
-    if (peerSid === theirSid && pc) return;
-    peerSid = theirSid;
-    setStatus('Connecting…', 'is-wait', `Linking up with ${USERS[other]}`);
-    if (leader) call(); else closePc();
+  const newPc = (p: Peer) => {
+    closePc(p);
+    const pc = new RTCPeerConnection({ iceServers: ICE, bundlePolicy: 'max-bundle' });
+    p.pc = pc;
+    mic?.getAudioTracks().forEach(t => pc.addTrack(t, mic!));
+    if (!mic) pc.addTransceiver('audio', { direction: 'recvonly' });
+    pc.onicecandidate = (e) => { if (e.candidate) send('ice', e.candidate.toJSON(), p.sid); };
+    pc.ontrack = (e) => {
+      const s = e.streams[0] || new MediaStream([e.track]);
+      p.audio.srcObject = s; p.audio.play().catch(() => {});
+      p.level = levelOf(s);
+    };
+    pc.ondatachannel = (e) => wireDc(p, e.channel);
+    pc.onconnectionstatechange = () => {
+      if (p.pc !== pc) return;
+      if (pc.connectionState === 'failed') p.lastTry = 0;  // the healer retries soon
+      render();
+    };
+    return pc;
+  };
+
+  const call = async (p: Peer) => {
+    p.lastTry = Date.now();
+    const pc = newPc(p);
+    wireDc(p, pc.createDataChannel('ptt', { ordered: true }));
+    await pc.setLocalDescription(await pc.createOffer());
+    send('offer', pc.localDescription, p.sid);
   };
 
   const onSig = async (box: any) => {
     const m = await open<Sig>(key, box);
-    if (!m || m.from !== other) return;                     // wrong key, or not the teammate
-    if (m.to && m.to !== sid) return;                       // meant for an older session of mine
+    if (!m || m.sid === me) return;                 // wrong key, or my own echo
+    if (m.to && m.to !== me) return;                // meant for someone else
+    if (m.kind === 'bye') { forget(m.sid); return; }
+    const p = getPeer(m.sid);
+    p.lastSeen = Date.now();
     switch (m.kind) {
-      case 'hello': meet(m.sid); send('hi', null, m.sid); break;
-      case 'hi': meet(m.sid); break;
-      case 'kick': if (leader) { peerSid = m.sid; call(); } break;
+      case 'hello':
+        send('hi', null, m.sid);
+        if (leads(p) && !live(p)) call(p);
+        break;
+      case 'hi':
+        if (leads(p) && !p.pc) call(p);
+        break;
+      case 'kick':
+        if (leads(p)) call(p);
+        break;
       case 'offer': {
-        peerSid = m.sid; lastTry = Date.now();
-        const p = newPc();
-        await p.setRemoteDescription(m.data);
-        for (const c of pendingIce.splice(0)) await p.addIceCandidate(c).catch(() => {});
-        await p.setLocalDescription(await p.createAnswer());
-        send('answer', p.localDescription, m.sid);
+        p.lastTry = Date.now();
+        const pc = newPc(p);
+        await pc.setRemoteDescription(m.data);
+        for (const c of p.ice.splice(0)) await pc.addIceCandidate(c).catch(() => {});
+        await pc.setLocalDescription(await pc.createAnswer());
+        send('answer', pc.localDescription, m.sid);
         break;
       }
       case 'answer':
-        if (pc && pc.signalingState === 'have-local-offer') {
-          await pc.setRemoteDescription(m.data);
-          for (const c of pendingIce.splice(0)) await pc.addIceCandidate(c).catch(() => {});
+        if (p.pc?.signalingState === 'have-local-offer') {
+          await p.pc.setRemoteDescription(m.data);
+          for (const c of p.ice.splice(0)) await p.pc.addIceCandidate(c).catch(() => {});
         }
         break;
       case 'ice':
-        if (pc?.remoteDescription) await pc.addIceCandidate(m.data).catch(() => {});
-        else pendingIce.push(m.data);
-        break;
-      case 'bye':
-        if (m.sid === peerSid) { peerSid = null; closePc(); setStatus('Offline', 'is-off', `${USERS[other]} closed Sodello`); }
+        if (p.pc?.remoteDescription) await p.pc.addIceCandidate(m.data).catch(() => {});
+        else p.ice.push(m.data);
         break;
     }
+    render();
   };
 
-  channel = supabase.channel('sodello-tech', { config: { broadcast: { self: false, ack: false } } });
+  const live = (p: Peer) => p.pc?.connectionState === 'connected';
+
+  // Heal: re-announce now and then, retry links that dropped, forget people who left.
+  const heal = () => {
+    const now = Date.now();
+    if (now - lastHello > HELLO_MS) hello();
+    for (const p of [...peers.values()]) {
+      if (live(p)) continue;
+      if (now - p.lastSeen > FORGET_MS) { forget(p.sid); continue; }
+      if (now - p.lastTry < RETRY_MS) continue;
+      p.lastTry = now;
+      if (leads(p)) call(p); else send('kick', null, p.sid);
+    }
+  };
+  const healTimer = setInterval(heal, HEAL_MS);
+
+  channel = supabase.channel('sodello-sec', { config: { broadcast: { self: false, ack: false } } });
   channel.on('broadcast', { event: 'sig' }, ({ payload }) => { onSig(payload); });
   channel.subscribe((status) => {
-    if (status === 'SUBSCRIBED') { setStatus('Waiting', 'is-off', `Waiting for ${USERS[other]} to open Sodello`); send('hello'); }
-    else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT') setStatus('No signal', 'is-bad', 'Check your internet connection');
+    if (status === 'SUBSCRIBED') { subscribed = true; hello(); render(); }
+    else if (status === 'CHANNEL_ERROR' || status === 'TIMED_OUT' || status === 'CLOSED') { subscribed = false; render(); }
   });
-  // Self-heal: if we aren't connected (a message got lost, a phone slept), try again.
-  const helloTimer = setInterval(() => {
-    const st = pc?.connectionState;
-    if (st === 'connected') return;
-    if (pc && Date.now() - lastTry < 15000) return;   // give a call in progress time to finish
-    if (!peerSid) send('hello');
-    else if (leader) call();
-    else send('kick', null, peerSid);
-  }, 8000);
   addEventListener('pagehide', () => { send('bye'); });
 
-  /* push to talk */
-  const setTalkingUi = () => {
+  // Coming back to the app: fix links straight away and clear old alerts.
+  document.addEventListener('visibilitychange', async () => {
+    if (document.hidden) return;
+    wake(); ac?.resume(); peers.forEach(p => p.audio.play().catch(() => {}));
+    lastHello = 0; heal();
+    const reg = await swReady; reg?.getNotifications({ tag: 'sodello-talk' }).then(ns => ns.forEach(n => n.close())).catch(() => {});
+  });
+
+  /* UI */
+  const render = () => {
+    const n = [...peers.values()].filter(live).length;
+    const talkers = [...peers.values()].filter(p => p.talking && live(p)).length;
+    const st = $('#status');
+    if (!subscribed) { st.className = 'status is-bad'; $('#statusText').textContent = 'No signal'; $('#hint').textContent = 'Check your internet connection'; }
+    else if (n) { st.className = 'status is-live'; $('#statusText').textContent = 'Live'; $('#hint').textContent = `${n} other${n === 1 ? '' : 's'} on the channel`; }
+    else if (peers.size) { st.className = 'status is-wait'; $('#statusText').textContent = 'Connecting…'; $('#hint').textContent = 'Linking up with the others'; }
+    else { st.className = 'status is-off'; $('#statusText').textContent = 'Waiting'; $('#hint').textContent = 'No one else is on the channel yet'; }
+    if (!mic) $('#hint').textContent += ' · your mic is off, so you can listen but not talk';
+    ptt.disabled = !mic || !subscribed;
     ptt.classList.toggle('is-talking', talking);
-    $('#rings').classList.toggle('is-on', peerTalking);
-    $('#pttLabel').textContent = talking ? 'Talking…' : peerTalking ? `${USERS[other]} is talking` : 'Hold to talk';
-    document.body.classList.toggle('peer-talking', peerTalking);
+    $('#rings').classList.toggle('is-on', talkers > 0);
+    document.body.classList.toggle('peer-talking', talkers > 0);
+    $('#pttLabel').textContent = talking ? 'Talking…' : talkers > 1 ? `${talkers} people talking` : talkers ? 'Someone is talking' : 'Hold to talk';
+    $('#who').textContent = `${n + 1} on the channel`;
+    if ('mediaSession' in navigator) navigator.mediaSession.metadata!.title = talkers ? 'Someone is talking' : 'Sec channel · live';
   };
+
   const talk = (on: boolean) => {
     if (on === talking || ptt.disabled) return;
     talking = on;
-    remote.play().catch(() => {}); ac?.resume();
+    ac?.resume(); peers.forEach(p => p.audio.play().catch(() => {}));
     mic?.getAudioTracks().forEach(t => (t.enabled = on));
-    if (dc?.readyState === 'open') dc.send(JSON.stringify({ t: 'ptt', on }));
+    for (const p of peers.values()) if (p.dc?.readyState === 'open') p.dc.send(JSON.stringify({ t: 'ptt', on }));
     chirp(on); navigator.vibrate?.(on ? 18 : 10);
-    setTalkingUi();
+    render();
+    if (on && Date.now() - lastPush > PUSH_GAP_MS) {
+      lastPush = Date.now();
+      fetch('/api/talk', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ token, skip: myEndpoint }), keepalive: true }).catch(() => {});
+    }
   };
   ptt.addEventListener('pointerdown', (e) => { e.preventDefault(); ptt.setPointerCapture(e.pointerId); talk(true); });
   ptt.addEventListener('pointerup', () => talk(false));
   ptt.addEventListener('pointercancel', () => talk(false));
   ptt.addEventListener('contextmenu', (e) => e.preventDefault());
-  addEventListener('keydown', (e) => { if (e.code === 'Space' && !e.repeat) { e.preventDefault(); talk(true); } });
+  addEventListener('keydown', (e) => { if (e.code === 'Space' && !e.repeat && !(e.target as HTMLElement)?.closest('input')) { e.preventDefault(); talk(true); } });
   addEventListener('keyup', (e) => { if (e.code === 'Space') talk(false); });
   addEventListener('blur', () => talk(false));
 
+  /* alerts */
+  const alertsBtn = $<HTMLButtonElement>('#alerts');
+  const tip = $('#tip');
+  const setAlertsUi = (state: 'on' | 'off' | 'blocked' | 'install') => {
+    alertsBtn.className = `alerts is-${state}`;
+    $('#alertsText').textContent = state === 'on' ? 'Alerts on' : state === 'blocked' ? 'Alerts blocked' : 'Turn on alerts';
+    tip.hidden = state !== 'install' && state !== 'blocked';
+    tip.textContent = state === 'install'
+      ? 'On iPhone, alerts need Sodello on your home screen: tap Share, then “Add to Home Screen”, and open it from there.'
+      : state === 'blocked' ? 'Alerts are blocked for this site. Allow notifications in your browser or phone settings.' : '';
+  };
+  const pushSupported = 'PushManager' in window && 'Notification' in window;
+  const syncAlerts = async () => {
+    if (isIOS && !standalone) return setAlertsUi('install');
+    if (!pushSupported) return setAlertsUi('off');
+    if (Notification.permission === 'denied') return setAlertsUi('blocked');
+    const reg = await swReady;
+    const sub = await reg?.pushManager.getSubscription().catch(() => null);
+    if (sub && Notification.permission === 'granted') {
+      myEndpoint = sub.endpoint;
+      const j = sub.toJSON();
+      supabase.rpc('sodello_push_add', { p_token: token, p_endpoint: sub.endpoint, p_p256dh: j.keys?.p256dh, p_auth: j.keys?.auth });
+      return setAlertsUi('on');
+    }
+    setAlertsUi('off');
+  };
+  alertsBtn.onclick = async () => {
+    if (isIOS && !standalone) return setAlertsUi('install');
+    if (!pushSupported) { tip.hidden = false; tip.textContent = 'This browser can’t do alerts. Try Chrome, or Safari from the home screen.'; return; }
+    const reg = await swReady;
+    if (!reg) return;
+    const existing = await reg.pushManager.getSubscription();
+    if (existing && Notification.permission === 'granted') {           // turning alerts off
+      await supabase.rpc('sodello_push_remove', { p_token: token, p_endpoint: existing.endpoint });
+      await existing.unsubscribe(); myEndpoint = null; return setAlertsUi('off');
+    }
+    if ((await Notification.requestPermission()) !== 'granted') return syncAlerts();
+    try {
+      const sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64url(VAPID_PUBLIC) });
+      const j = sub.toJSON();
+      const { data, error } = await supabase.rpc('sodello_push_add', { p_token: token, p_endpoint: sub.endpoint, p_p256dh: j.keys?.p256dh, p_auth: j.keys?.auth });
+      if (error || data !== true) throw new Error('save');
+      myEndpoint = sub.endpoint; setAlertsUi('on');
+    } catch { tip.hidden = false; tip.textContent = 'Couldn’t turn on alerts. Try again in a moment.'; }
+  };
+  syncAlerts();
+
+  // When the app is open in the background and alerts aren't on, still show a banner.
+  const localAlert = async () => {
+    if (!document.hidden || myEndpoint || !('Notification' in window) || Notification.permission !== 'granted') return;
+    const reg = await swReady;
+    reg?.showNotification('Sodello', { body: 'Someone is talking on the Sec channel', tag: 'sodello-talk', renotify: true, icon: '/icon-192.png' } as NotificationOptions);
+  };
+
   $('#logout').onclick = async () => {
-    await send('bye'); clearInterval(helloTimer); closePc();
+    await send('bye'); clearInterval(healTimer);
+    [...peers.keys()].forEach(forget);
     mic?.getTracks().forEach(t => t.stop()); try { lock?.release(); } catch {}
     supabase.removeChannel(channel);
-    try { localStorage.removeItem(STORE); } catch {}
     location.reload();
   };
+
+  if (import.meta.env.DEV) (window as any).__sodello = { peers, get me() { return me; }, talk };
+  render();
 }
 
 /* ── Boot ──────────────────────────────────────────────────────────── */
-(async () => {
-  try {
-    const saved = JSON.parse(localStorage.getItem(STORE) || 'null');
-    if (saved && USERS[saved.username]) {
-      // Needs one tap first so the browser allows the mic and audio playback.
-      app.innerHTML = `<main class="login"><div class="brand"><span class="brand__dot"></span>sodello</div>
-        <button class="btn btn--big" id="go">Open radio</button><button class="link" id="other">Not ${USERS[saved.username]}? Sign out</button></main>`;
-      $('#go').onclick = async () => start(saved.username, await importKey(saved.key));
-      $('#other').onclick = () => { localStorage.removeItem(STORE); showLogin(); };
-      return;
-    }
-  } catch {}
-  showLogin();
-})();
+// One tap first, so the browser allows the mic and audio playback.
+app.innerHTML = `<main class="login"><div class="brand"><span class="brand__dot"></span>sodello</div>
+  <p class="login__sub">The Sec channel. Hold to talk, everyone hears you.</p>
+  <button class="btn btn--big" id="go">Join the channel</button>
+  <p class="fine">Encrypted between devices · fastest on the same Wi-Fi</p></main>`;
+$('#go').onclick = async () => join(await channelKey());

@@ -1,38 +1,17 @@
-// crypto.ts — the team password becomes an AES-GCM key (PBKDF2, never stored as
-// text). It checks the login and seals every signalling message, so nobody
-// without the password can read or forge an offer, an answer or an ICE candidate.
+// crypto.ts — the channel key (AES-GCM) that seals every signalling message,
+// and the token the push-alert server checks. There is no password: anyone who
+// opens Sodello joins the Sec channel. The audio itself is always encrypted by
+// WebRTC (DTLS-SRTP) between devices.
 
 const enc = new TextEncoder();
 const dec = new TextDecoder();
-const SALT = 'sodello/v1/signal';
-const ITERATIONS = 310_000;
-
-// "sodello:ok" sealed with the right key. Decrypting it is the password check.
-const VERIFIER = { iv: 'eGkCf2QxVnonwhVI', ct: 'VxpDkTQNXQy5bWa4aPixcDNe0LfiuYjwGGc=' };
-
 const b64 = (u: Uint8Array) => btoa(String.fromCharCode(...u));
 const unb64 = (s: string) => Uint8Array.from(atob(s), c => c.charCodeAt(0));
 
-async function derive(password: string): Promise<CryptoKey> {
-  const base = await crypto.subtle.importKey('raw', enc.encode(password), 'PBKDF2', false, ['deriveKey']);
-  return crypto.subtle.deriveKey(
-    { name: 'PBKDF2', salt: enc.encode(SALT), iterations: ITERATIONS, hash: 'SHA-256' },
-    base, { name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt'],
-  );
-}
-
-/** Returns the key if the password is right, otherwise null. */
-export async function unlock(password: string): Promise<CryptoKey | null> {
-  const key = await derive(password);
-  try {
-    const out = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(VERIFIER.iv) }, key, unb64(VERIFIER.ct));
-    return dec.decode(out) === 'sodello:ok' ? key : null;
-  } catch { return null; }
-}
-
-export async function exportKey(key: CryptoKey) { return b64(new Uint8Array(await crypto.subtle.exportKey('raw', key))); }
-export async function importKey(raw: string) {
-  return crypto.subtle.importKey('raw', unb64(raw), { name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+/** The Sec channel's key. Same on every device, so everyone can join. */
+export async function channelKey(): Promise<CryptoKey> {
+  const raw = await crypto.subtle.digest('SHA-256', enc.encode('sodello/sec-channel/v1'));
+  return crypto.subtle.importKey('raw', raw, { name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
 }
 
 export async function seal(key: CryptoKey, data: unknown) {
@@ -46,6 +25,15 @@ export async function open<T>(key: CryptoKey, box: { iv: string; ct: string }): 
     const out = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: unb64(box.iv) }, key, unb64(box.ct));
     return JSON.parse(dec.decode(out)) as T;
   } catch { return null; }
+}
+
+/** Token for the push-alert server, derived from the team key (the database only knows its hash). */
+export async function pushToken(key: CryptoKey) {
+  const raw = new Uint8Array(await crypto.subtle.exportKey('raw', key));
+  const tag = enc.encode('sodello/push/v1');
+  const both = new Uint8Array(raw.length + tag.length); both.set(raw); both.set(tag, raw.length);
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', both));
+  return [...h].map(b => b.toString(16).padStart(2, '0')).join('');
 }
 
 /** A short code from both DTLS fingerprints. Same on both phones = nobody in the middle. */

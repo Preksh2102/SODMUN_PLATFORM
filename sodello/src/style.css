@@ -64,3 +64,13 @@ button { font: inherit; color: inherit; }
 .foot { display: flex; justify-content: space-between; gap: 12px; font-size: 12px; color: var(--muted); }
 .foot b { color: var(--ink); font-weight: 600; }
 #safety { font-family: ui-monospace, 'SF Mono', Menlo, monospace; }
+
+/* alerts + tips */
+.alerts { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px; border-radius: 99px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font-size: 12.5px; cursor: pointer; }
+.alerts i { width: 8px; height: 8px; border-radius: 99px; background: var(--muted); }
+.alerts.is-on i { background: var(--green); box-shadow: 0 0 0 4px rgba(63,191,115,.2); }
+.alerts.is-blocked i { background: var(--red); }
+.alerts.is-off, .alerts.is-install { border-color: rgba(63,191,115,.45); }
+.foot { align-items: center; }
+.tip { margin-top: 12px; padding: 12px 14px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); color: var(--muted); font-size: 12.5px; line-height: 1.5; }
+.peer h1 { font-size: clamp(36px, 10vw, 56px); }
