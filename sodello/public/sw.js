@@ -19,7 +19,7 @@ self.addEventListener('push', (event) => {
       badge: '/icon-192.png',
       vibrate: [90, 50, 90],
       timestamp: data.at || Date.now(),
-      data: { url: '/' },
+      data: { url: '/?join' },
     });
   })());
 });
@@ -30,6 +30,6 @@ self.addEventListener('notificationclick', (event) => {
     const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
     const win = wins.find((w) => new URL(w.url).origin === self.location.origin);
     if (win) return win.focus();
-    return self.clients.openWindow('/');
+    return self.clients.openWindow('/?join');
   })());
 });

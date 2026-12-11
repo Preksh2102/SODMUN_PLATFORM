@@ -68,9 +68,10 @@ async function join(key: CryptoKey) {
       </section>
       <footer class="foot">
         <button class="alerts" id="alerts" type="button"><i></i><span id="alertsText">Alerts</span></button>
-        <span id="who"></span>
+        <span class="foot__right"><select id="sink" class="sink" aria-label="Sound output" hidden></select><span id="who"></span></span>
       </footer>
       <p class="tip" id="tip" hidden></p>
+      <button class="unmute" id="unmute" hidden>Tap to turn on sound</button>
       <div id="audios" hidden></div>
     </main>`;
 
@@ -147,7 +148,8 @@ async function join(key: CryptoKey) {
   const getPeer = (sid: string) => {
     let p = peers.get(sid);
     if (!p) {
-      const audio = document.createElement('audio'); audio.autoplay = true; (audio as any).playsInline = true; audios.append(audio);
+      const audio = document.createElement('audio'); audio.autoplay = true; (audio as any).playsInline = true; audio.volume = 1; audios.append(audio);
+      applySink(audio);
       p = { sid, pc: null, dc: null, ice: [], talking: false, lastTry: 0, lastSeen: Date.now(), audio, level: () => 0, sender: null };
       peers.set(sid, p);
     }
@@ -180,7 +182,7 @@ async function join(key: CryptoKey) {
     pc.onicecandidate = (e) => { if (e.candidate) send('ice', e.candidate.toJSON(), p.sid); };
     pc.ontrack = (e) => {
       const s = e.streams[0] || new MediaStream([e.track]);
-      p.audio.srcObject = s; p.audio.play().catch(() => {});
+      p.audio.srcObject = s; p.audio.play().catch(needsTap);
       p.level = levelOf(s);
     };
     pc.ondatachannel = (e) => wireDc(p, e.channel);
@@ -271,6 +273,40 @@ async function join(key: CryptoKey) {
   });
   addEventListener('pagehide', () => { send('bye'); });
 
+  /* Sound output: speaker, earbuds, AirPods, wired.
+     Phones route to whatever is connected on their own (that works now that the
+     mic isn't held open). Where the browser lets us choose (laptops, Android
+     Chrome), there's also a picker. When something is plugged in or connects,
+     we re-route straight away, including the mic if you're mid-talk. */
+  const sinkSel = $<HTMLSelectElement>('#sink');
+  const canPick = 'setSinkId' in HTMLMediaElement.prototype;
+  let sink = '';
+  try { sink = localStorage.getItem('sodello_sink') || ''; } catch {}
+  function applySink(a: HTMLAudioElement) { if (canPick) (a as any).setSinkId(sink).catch(() => {}); }
+  const refreshOutputs = async () => {
+    if (!canPick || !navigator.mediaDevices?.enumerateDevices) return;
+    const outs = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'audiooutput' && d.deviceId !== 'communications');
+    if (sink && !outs.some(d => d.deviceId === sink)) sink = '';          // chosen device went away
+    sinkSel.innerHTML = `<option value="">This device</option>` + outs.filter(d => d.deviceId !== 'default')
+      .map((d, i) => `<option value="${d.deviceId}">${(d.label || `Output ${i + 1}`).replace(/[<>&"]/g, '').slice(0, 40)}</option>`).join('');
+    sinkSel.value = sink;
+    sinkSel.hidden = outs.filter(d => d.deviceId !== 'default').length < 2;
+    peers.forEach(p => applySink(p.audio));
+  };
+  sinkSel.onchange = () => { sink = sinkSel.value; try { localStorage.setItem('sodello_sink', sink); } catch {} peers.forEach(p => applySink(p.audio)); };
+  navigator.mediaDevices?.addEventListener?.('devicechange', async () => {
+    await refreshOutputs();
+    peers.forEach(p => p.audio.play().catch(() => {}));   // re-route playback to the new device
+    if (talking) {                                         // switch to the new mic (e.g. the buds')
+      const t = await getMic();
+      if (!talking || !t) { t?.stop(); return; }
+      const old = track; track = t; micLevel = levelOf(new MediaStream([t]));
+      peers.forEach(p => p.sender?.replaceTrack(t).catch(() => {}));
+      old?.stop();
+    }
+  });
+  refreshOutputs();
+
   // Coming back to the app: fix links straight away and clear old alerts.
   document.addEventListener('visibilitychange', async () => {
     if (document.hidden) return;
@@ -278,6 +314,11 @@ async function join(key: CryptoKey) {
     lastHello = 0; heal();
     const reg = await swReady; reg?.getNotifications({ tag: 'sodello-talk' }).then(ns => ns.forEach(n => n.close())).catch(() => {});
   });
+
+  // Browsers won't play sound until you've tapped the page once.
+  const unmute = $<HTMLButtonElement>('#unmute');
+  function needsTap(e?: any) { if (!e || e.name === 'NotAllowedError') unmute.hidden = false; }
+  unmute.onclick = () => { unmute.hidden = true; ac?.resume(); peers.forEach(p => p.audio.play().catch(() => {})); };
 
   /* UI */
   const render = () => {
@@ -403,3 +444,5 @@ app.innerHTML = `<main class="login"><div class="brand"><span class="brand__dot"
   <button class="btn btn--big" id="go">Join the channel</button>
   <p class="fine">Encrypted between devices · fastest on the same Wi-Fi</p></main>`;
 $('#go').onclick = async () => join(await channelKey());
+// Opened from an alert, or as the installed app: go straight in.
+if (standalone || new URLSearchParams(location.search).has('join')) channelKey().then(join);

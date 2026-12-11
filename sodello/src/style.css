@@ -74,3 +74,6 @@ button { font: inherit; color: inherit; }
 .foot { align-items: center; }
 .tip { margin-top: 12px; padding: 12px 14px; border-radius: 12px; background: var(--card); border: 1px solid var(--line); color: var(--muted); font-size: 12.5px; line-height: 1.5; }
 .peer h1 { font-size: clamp(36px, 10vw, 56px); }
+.foot__right { display: inline-flex; align-items: center; gap: 10px; min-width: 0; }
+.sink { max-width: 150px; height: 30px; padding: 0 8px; border-radius: 99px; border: 1px solid var(--line); background: var(--card); color: var(--ink); font: inherit; font-size: 12px; }
+.unmute { position: fixed; left: 50%; bottom: max(24px, env(safe-area-inset-bottom)); translate: -50% 0; z-index: 10; height: 48px; padding: 0 22px; border: 0; border-radius: 99px; background: var(--green); color: #04140b; font-weight: 700; font-size: 15px; box-shadow: 0 10px 30px rgba(0,0,0,.5); cursor: pointer; }
