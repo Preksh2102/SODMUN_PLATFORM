@@ -22,6 +22,10 @@ const supabase = createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
 const app = $('#app');
+// Android Chrome plays WebRTC audio as a voice call (top earpiece). There we play
+// the channel through Web Audio instead, which is normal media: loudspeaker,
+// earbuds when connected, and the volume buttons control it.
+const isAndroid = /Android/i.test(navigator.userAgent) || (import.meta.env.DEV && location.search.includes('android'));
 const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
   || (import.meta.env.DEV && location.search.includes('ios'));
 const standalone = matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone === true;
@@ -38,6 +42,7 @@ type Peer = {
   sid: string; pc: RTCPeerConnection | null; dc: RTCDataChannel | null; ice: RTCIceCandidateInit[];
   talking: boolean; lastTry: number; lastSeen: number; audio: HTMLAudioElement; level: () => number;
   sender: RTCRtpSender | null;   // where my mic goes while I hold the button
+  node: AudioNode | null;        // Android: their audio, played as media
 };
 
 async function join(key: CryptoKey) {
@@ -151,12 +156,12 @@ async function join(key: CryptoKey) {
     if (!p) {
       const audio = document.createElement('audio'); audio.autoplay = true; (audio as any).playsInline = true; audio.volume = 1; audios.append(audio);
       applySink(audio);
-      p = { sid, pc: null, dc: null, ice: [], talking: false, lastTry: 0, lastSeen: Date.now(), audio, level: () => 0, sender: null };
+      p = { sid, pc: null, dc: null, ice: [], talking: false, lastTry: 0, lastSeen: Date.now(), audio, level: () => 0, sender: null, node: null };
       peers.set(sid, p);
     }
     return p;
   };
-  const closePc = (p: Peer) => { try { p.dc?.close(); } catch {} try { p.pc?.close(); } catch {} p.pc = null; p.dc = null; p.ice = []; p.talking = false; };
+  const closePc = (p: Peer) => { try { p.node?.disconnect(); } catch {} p.node = null; try { p.dc?.close(); } catch {} try { p.pc?.close(); } catch {} p.pc = null; p.dc = null; p.ice = []; p.talking = false; };
   const forget = (sid: string) => { const p = peers.get(sid); if (!p) return; closePc(p); p.audio.remove(); peers.delete(sid); render(); };
   const leads = (p: Peer) => me < p.sid;   // in each pair, the same side always makes the offer
 
@@ -183,7 +188,22 @@ async function join(key: CryptoKey) {
     pc.onicecandidate = (e) => { if (e.candidate) send('ice', e.candidate.toJSON(), p.sid); };
     pc.ontrack = (e) => {
       const s = e.streams[0] || new MediaStream([e.track]);
-      p.audio.srcObject = s; p.audio.play().catch(needsTap);
+      if (isAndroid) {
+        // The element stays (muted) because Chrome only feeds Web Audio a remote
+        // stream that's attached to one; the sound itself comes from Web Audio.
+        p.audio.muted = true; p.audio.srcObject = s; p.audio.play().catch(() => {});
+        try {
+          ac ??= new AudioContext({ latencyHint: 'interactive' });
+          try { p.node?.disconnect(); } catch {}
+          const src = ac.createMediaStreamSource(s), gain = ac.createGain();
+          gain.gain.value = 1.4;                 // a little louder, like a radio
+          src.connect(gain).connect(ac.destination);
+          p.node = gain;
+          ac.resume().then(() => { if (ac!.state !== 'running') needsTap(); }).catch(() => needsTap());
+        } catch { p.audio.muted = false; }      // Web Audio unavailable: fall back to the element
+      } else {
+        p.audio.srcObject = s; p.audio.play().catch(needsTap);
+      }
       p.level = levelOf(s);
     };
     pc.ondatachannel = (e) => wireDc(p, e.channel);
