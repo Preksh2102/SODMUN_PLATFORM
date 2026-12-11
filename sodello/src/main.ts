@@ -36,6 +36,7 @@ type Sig = { sid: string; to?: string; kind: Kind; data?: any };
 type Peer = {
   sid: string; pc: RTCPeerConnection | null; dc: RTCDataChannel | null; ice: RTCIceCandidateInit[];
   talking: boolean; lastTry: number; lastSeen: number; audio: HTMLAudioElement; level: () => number;
+  sender: RTCRtpSender | null;   // where my mic goes while I hold the button
 };
 
 async function join(key: CryptoKey) {
@@ -43,7 +44,7 @@ async function join(key: CryptoKey) {
   const token = await pushToken(key);
   const peers = new Map<string, Peer>();
   let channel: RealtimeChannel;
-  let talking = false, mic: MediaStream | null = null, lastHello = 0, lastPush = 0, subscribed = false;
+  let talking = false, micOk = false, track: MediaStreamTrack | null = null, lastHello = 0, lastPush = 0, subscribed = false;
   let myEndpoint: string | null = null;
 
   app.innerHTML = `
@@ -76,18 +77,26 @@ async function join(key: CryptoKey) {
   const ptt = $<HTMLButtonElement>('#ptt');
   const audios = $('#audios');
 
-  // Mic (asked once; muted unless the button is held)
-  try {
-    mic = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
-    mic.getAudioTracks().forEach(t => (t.enabled = false));
-  } catch {
-    mic = null;
-    if (import.meta.env.DEV && location.search.includes('fakemic')) {   // local testing only: a test tone as the mic
-      const tac = new AudioContext(), osc = tac.createOscillator(), dst = tac.createMediaStreamDestination();
-      osc.frequency.value = 440; osc.connect(dst); osc.start();
-      mic = dst.stream; mic.getAudioTracks().forEach(t => (t.enabled = false));
+  // The mic is only open while the button is held. While it's closed the phone
+  // isn't "in a call", so everyone else plays through the loudspeaker at full
+  // media volume instead of the quiet earpiece.
+  const audioSession = (navigator as any).audioSession;   // Safari 16.4+
+  const setSession = (type: 'playback' | 'play-and-record') => { try { if (audioSession) audioSession.type = type; } catch {} };
+  const getMic = async (): Promise<MediaStreamTrack | null> => {
+    try {
+      const s = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
+      return s.getAudioTracks()[0] || null;
+    } catch {
+      if (import.meta.env.DEV && location.search.includes('fakemic')) {   // local testing only: a test tone as the mic
+        const tac = new AudioContext(), osc = tac.createOscillator(), dst = tac.createMediaStreamDestination();
+        osc.frequency.value = 440; osc.connect(dst); osc.start();
+        return dst.stream.getAudioTracks()[0];
+      }
+      return null;
     }
-  }
+  };
+  { const t = await getMic(); micOk = !!t; t?.stop(); }   // ask for permission now, then let go of the mic
+  setSession('playback');
 
   /* sound */
   let ac: AudioContext | null = null;
@@ -109,7 +118,7 @@ async function join(key: CryptoKey) {
       return () => { an.getByteTimeDomainData(buf); let m = 0; for (const v of buf) m = Math.max(m, Math.abs(v - 128)); return m / 128; };
     } catch { return () => 0; }
   };
-  const micLevel = mic ? levelOf(mic) : () => 0;
+  let micLevel = () => 0;
   const meter = $('#meter');
   (function loop() {
     let l = 0;
@@ -139,7 +148,7 @@ async function join(key: CryptoKey) {
     let p = peers.get(sid);
     if (!p) {
       const audio = document.createElement('audio'); audio.autoplay = true; (audio as any).playsInline = true; audios.append(audio);
-      p = { sid, pc: null, dc: null, ice: [], talking: false, lastTry: 0, lastSeen: Date.now(), audio, level: () => 0 };
+      p = { sid, pc: null, dc: null, ice: [], talking: false, lastTry: 0, lastSeen: Date.now(), audio, level: () => 0, sender: null };
       peers.set(sid, p);
     }
     return p;
@@ -167,8 +176,7 @@ async function join(key: CryptoKey) {
     closePc(p);
     const pc = new RTCPeerConnection({ iceServers: ICE, bundlePolicy: 'max-bundle' });
     p.pc = pc;
-    mic?.getAudioTracks().forEach(t => pc.addTrack(t, mic!));
-    if (!mic) pc.addTransceiver('audio', { direction: 'recvonly' });
+    p.sender = null;
     pc.onicecandidate = (e) => { if (e.candidate) send('ice', e.candidate.toJSON(), p.sid); };
     pc.ontrack = (e) => {
       const s = e.streams[0] || new MediaStream([e.track]);
@@ -184,9 +192,12 @@ async function join(key: CryptoKey) {
     return pc;
   };
 
+  const attach = (p: Peer, tx: RTCRtpTransceiver) => { p.sender = tx.sender; if (talking && track) tx.sender.replaceTrack(track).catch(() => {}); };
+
   const call = async (p: Peer) => {
     p.lastTry = Date.now();
     const pc = newPc(p);
+    attach(p, pc.addTransceiver('audio', { direction: 'sendrecv' }));
     wireDc(p, pc.createDataChannel('ptt', { ordered: true }));
     await pc.setLocalDescription(await pc.createOffer());
     send('offer', pc.localDescription, p.sid);
@@ -214,6 +225,8 @@ async function join(key: CryptoKey) {
         p.lastTry = Date.now();
         const pc = newPc(p);
         await pc.setRemoteDescription(m.data);
+        const tx = pc.getTransceivers().find(t => t.receiver.track.kind === 'audio');
+        if (tx) { tx.direction = 'sendrecv'; attach(p, tx); }
         for (const c of p.ice.splice(0)) await pc.addIceCandidate(c).catch(() => {});
         await pc.setLocalDescription(await pc.createAnswer());
         send('answer', pc.localDescription, m.sid);
@@ -249,7 +262,8 @@ async function join(key: CryptoKey) {
   };
   const healTimer = setInterval(heal, HEAL_MS);
 
-  channel = supabase.channel('sodello-sec', { config: { broadcast: { self: false, ack: false } } });
+  // Local testing gets its own channel so test tabs never join the real one.
+  channel = supabase.channel(import.meta.env.DEV ? 'sodello-sec-dev' : 'sodello-sec', { config: { broadcast: { self: false, ack: false } } });
   channel.on('broadcast', { event: 'sig' }, ({ payload }) => { onSig(payload); });
   channel.subscribe((status) => {
     if (status === 'SUBSCRIBED') { subscribed = true; hello(); render(); }
@@ -274,8 +288,8 @@ async function join(key: CryptoKey) {
     else if (n) { st.className = 'status is-live'; $('#statusText').textContent = 'Live'; $('#hint').textContent = `${n} other${n === 1 ? '' : 's'} on the channel`; }
     else if (peers.size) { st.className = 'status is-wait'; $('#statusText').textContent = 'Connecting…'; $('#hint').textContent = 'Linking up with the others'; }
     else { st.className = 'status is-off'; $('#statusText').textContent = 'Waiting'; $('#hint').textContent = 'No one else is on the channel yet'; }
-    if (!mic) $('#hint').textContent += ' · your mic is off, so you can listen but not talk';
-    ptt.disabled = !mic || !subscribed;
+    if (!micOk) $('#hint').textContent += ' · your mic is off, so you can listen but not talk';
+    ptt.disabled = !micOk || !subscribed;
     ptt.classList.toggle('is-talking', talking);
     $('#rings').classList.toggle('is-on', talkers > 0);
     document.body.classList.toggle('peer-talking', talkers > 0);
@@ -288,7 +302,18 @@ async function join(key: CryptoKey) {
     if (on === talking || ptt.disabled) return;
     talking = on;
     ac?.resume(); peers.forEach(p => p.audio.play().catch(() => {}));
-    mic?.getAudioTracks().forEach(t => (t.enabled = on));
+    if (on) {
+      setSession('play-and-record');
+      getMic().then((t) => {
+        if (!talking || !t) { t?.stop(); return; }   // let go before the mic was ready
+        track = t; micLevel = levelOf(new MediaStream([t]));
+        peers.forEach(p => p.sender?.replaceTrack(t).catch(() => {}));
+      });
+    } else {
+      peers.forEach(p => p.sender?.replaceTrack(null).catch(() => {}));
+      track?.stop(); track = null; micLevel = () => 0;
+      setSession('playback');
+    }
     for (const p of peers.values()) if (p.dc?.readyState === 'open') p.dc.send(JSON.stringify({ t: 'ptt', on }));
     chirp(on); navigator.vibrate?.(on ? 18 : 10);
     render();
@@ -362,7 +387,7 @@ async function join(key: CryptoKey) {
   $('#logout').onclick = async () => {
     await send('bye'); clearInterval(healTimer);
     [...peers.keys()].forEach(forget);
-    mic?.getTracks().forEach(t => t.stop()); try { lock?.release(); } catch {}
+    track?.stop(); try { lock?.release(); } catch {}
     supabase.removeChannel(channel);
     location.reload();
   };
