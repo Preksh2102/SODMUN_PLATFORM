@@ -1,11 +1,12 @@
-// Schedule.tsx — SODMUN V programme for both batches. The data (times, places,
-// batches and each committee's room) lives in conference.ts.
+// Schedule.tsx — SODMUN V programme. Pick any committee to see its timetable
+// (its batch's sessions and its own room). The data (times, places, batches
+// and each committee's room) lives in conference.ts.
 
 import { useEffect, useMemo, useState } from 'react';
 import { supabase } from './api';
 import { useAuth } from './AuthContext';
 import { useCommittees } from './committees';
-import { BATCHES, DEFAULT_ROOM, ROOM, SCHEDULE, VENUE, batchOf, roomFor, type BatchId, type Session } from './conference';
+import { BATCHES, ROOM, SCHEDULE, VENUE, batchOf, roomFor, type Session } from './conference';
 
 const TZ = 'Asia/Dubai';
 const fmtDay = (iso: string) => new Date(`${iso}T12:00:00+04:00`).toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', timeZone: TZ });
@@ -33,8 +34,8 @@ function dubaiNow() {
 export default function Schedule() {
   const { user } = useAuth();
   const committees = useCommittees();
-  const [committee, setCommittee] = useState<string | null>(null);
-  const [batch, setBatch] = useState<BatchId>(1);
+  const [committee, setCommittee] = useState<string | null>(null);   // mine
+  const [view, setView] = useState<string | null>(null);             // the one being shown
   const [now, setNow] = useState(dubaiNow);
 
   useEffect(() => {
@@ -42,8 +43,7 @@ export default function Schedule() {
     supabase.from('users').select('committee').eq('id', user.id).single().then(({ data }) => {
       const c = data?.committee ?? null;
       setCommittee(c);
-      const b = batchOf(c);
-      if (b) setBatch(b);
+      setView(v => v ?? (batchOf(c) ? c : null));
     });
   }, [user?.id]);
 
@@ -52,8 +52,12 @@ export default function Schedule() {
     return () => clearInterval(t);
   }, []);
 
-  const myBatch = batchOf(committee);
-  const room = batch === myBatch ? roomFor(committee) : DEFAULT_ROOM;
+  // Every committee that has a schedule, in the usual committee order.
+  const order = (code: string) => committees.find(c => c.code === code)?.sort ?? 999;
+  const all = useMemo(() => [...BATCHES[1], ...BATCHES[2]].sort((a, b) => order(a) - order(b)), [committees]);
+  const shown = view ?? all[0];
+  const batch = batchOf(shown) ?? 1;
+  const room = roomFor(shown);
   const days = SCHEDULE[batch];
   const nameOf = (code: string) => committees.find(c => c.code === code)?.name || code;
 
@@ -78,20 +82,19 @@ export default function Schedule() {
         </div>
       </header>
 
-      <div className="sch-bar">
-        <div className="sch-seg" role="tablist" aria-label="Batch">
-          {([1, 2] as BatchId[]).map(b => (
-            <button key={b} role="tab" aria-selected={batch === b} className="sch-seg__btn" onClick={() => setBatch(b)}>
-              Batch {b}{myBatch === b && <span className="sch-seg__you">You</span>}
-            </button>
-          ))}
-        </div>
-        <ul className="sch-coms" aria-label={`Committees in batch ${batch}`}>
-          {BATCHES[batch].map(code => (
-            <li key={code} title={nameOf(code)} className={code === committee ? 'is-mine' : ''}>{code}</li>
-          ))}
-        </ul>
+      <div className="sch-pick" role="tablist" aria-label="Committee">
+        {all.map(code => (
+          <button key={code} role="tab" aria-selected={code === shown} title={nameOf(code)}
+            className={`sch-chip${code === shown ? ' is-on' : ''}`} onClick={() => setView(code)}>
+            {code}{code === committee && <span className="sch-seg__you">You</span>}
+          </button>
+        ))}
       </div>
+      <p className="sch-viewing">
+        <strong>{nameOf(shown)}</strong>
+        <span>{room}</span>
+        <span>Batch {batch}</span>
+      </p>
 
       <div className="sch-days">
         {days.map(d => {
@@ -134,15 +137,16 @@ export default function Schedule() {
 }
 
 const CSS = `
-  .sch-bar { display:flex; align-items:center; gap:16px; flex-wrap:wrap; margin-bottom:20px; }
-  .sch-seg { display:inline-flex; padding:4px; border-radius:12px; background:var(--bg-surface); border:1px solid var(--border); }
-  .sch-seg__btn { display:inline-flex; align-items:center; gap:8px; height:36px; padding:0 16px; border:0; border-radius:9px; background:none; color:var(--text-muted); font-size:13.5px; cursor:pointer; }
-  .sch-seg__btn:hover { color:var(--text-primary); }
-  .sch-seg__btn[aria-selected="true"] { background:rgba(var(--tint),0.08); color:var(--text-primary); }
+  .sch-pick { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:14px; }
+  .sch-chip { display:inline-flex; align-items:center; gap:6px; height:32px; padding:0 12px; border-radius:99px; border:1px solid var(--border); background:var(--bg-surface); color:var(--text-muted); font:500 12.5px var(--mono); cursor:pointer; transition:color .15s, background .15s, border-color .15s; }
+  .sch-chip:hover { color:var(--text-primary); border-color:var(--border-strong, var(--border)); }
+  .sch-chip.is-on { color:var(--text-primary); background:var(--accent-soft); border-color:var(--accent-border); }
+  .sch-viewing { display:flex; flex-wrap:wrap; align-items:center; gap:6px 14px; margin:0 0 20px; font-size:13px; color:var(--text-muted); }
+  .sch-viewing strong { font-size:15px; font-weight:500; color:var(--text-primary); }
+  .sch-viewing span { display:inline-flex; align-items:center; gap:6px; }
+  .sch-viewing span::before { content:''; width:4px; height:4px; border-radius:99px; background:var(--text-muted); opacity:.6; }
+  @media (max-width: 600px) { .sch-pick { flex-wrap:nowrap; overflow-x:auto; margin:0 -16px 14px; padding:0 16px 4px; scrollbar-width:none; } .sch-chip { flex:none; } }
   .sch-seg__you { font-size:10px; padding:1px 7px; border-radius:99px; background:var(--green); color:#fff; letter-spacing:.04em; }
-  .sch-coms { list-style:none; margin:0; padding:0; display:flex; flex-wrap:wrap; gap:6px; }
-  .sch-coms li { font-family:var(--mono); font-size:11.5px; padding:3px 9px; border-radius:99px; background:rgba(var(--tint),0.05); color:var(--text-muted); cursor:default; }
-  .sch-coms li.is-mine { background:var(--accent-soft); color:var(--green-2); box-shadow:inset 0 0 0 1px var(--accent-border); }
 
   .sch-days { display:grid; grid-template-columns:repeat(auto-fit, minmax(300px, 1fr)); gap:16px; align-items:start; }
   .sch-day { border:1px solid var(--border); background:var(--bg-surface); border-radius:16px; overflow:hidden; }
