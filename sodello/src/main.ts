@@ -22,7 +22,8 @@ const supabase = createClient(import.meta.env.VITE_SUPABASE_URL, import.meta.env
 
 const $ = <T extends HTMLElement>(sel: string) => document.querySelector(sel) as T;
 const app = $('#app');
-const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isIOS = /iP(hone|ad|od)/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)
+  || (import.meta.env.DEV && location.search.includes('ios'));
 const standalone = matchMedia('(display-mode: standalone)').matches || (navigator as any).standalone === true;
 
 // Service worker (alerts + installable app)
@@ -437,6 +438,52 @@ async function join(key: CryptoKey) {
   render();
 }
 
+/* ── "Add to Home Screen" setup popup ───────────────────────────────── */
+// Installing is what makes Sodello work like an app: it opens straight into
+// the channel, and on iPhone it's the only way alerts work.
+let installEvt: any = null;
+addEventListener('beforeinstallprompt', (e) => { e.preventDefault(); installEvt = e; showInstall(); });
+addEventListener('appinstalled', () => { installEvt = null; document.querySelector('.inst')?.remove(); });
+const SHARE_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-label="Share"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7"/></svg>';
+const ADD_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="3.5" y="3.5" width="17" height="17" rx="4"/><path d="M12 8v8M8 12h8"/></svg>';
+function showInstall() {
+  if (standalone || document.querySelector('.inst')) return;
+  try { if (Date.now() - Number(localStorage.getItem('sodello_install_later') || 0) < 86400000) return; } catch {}
+  if (!isIOS && !installEvt) return;            // this browser can't install; don't show anything
+  const el = document.createElement('div');
+  el.className = 'inst';
+  el.innerHTML = `
+    <div class="inst__card" role="dialog" aria-modal="true" aria-labelledby="inst-t">
+      <img src="/icon-192.png" alt="" width="56" height="56" class="inst__icon" />
+      <h2 id="inst-t">Add Sodello to your home screen</h2>
+      <p>It opens straight into the Sec channel, works like an app, and ${isIOS ? 'it’s the only way your iPhone can alert you when someone talks.' : 'can alert you when someone talks, even when it’s closed.'}</p>
+      ${isIOS ? `
+        <ol class="inst__steps">
+          <li><b>1</b><span>Tap the Share button ${SHARE_ICON} in Safari’s toolbar</span></li>
+          <li><b>2</b><span>Scroll and tap <strong>Add to Home Screen</strong> ${ADD_ICON}</span></li>
+          <li><b>3</b><span>Tap <strong>Add</strong>, then open Sodello from your home screen</span></li>
+        </ol>
+        <p class="inst__fine">No Add to Home Screen option? Open this page in Safari first.</p>
+        <button class="btn inst__ok" data-act="ok">Got it</button>`
+      : `<button class="btn inst__ok" data-act="install">Install Sodello</button>`}
+      <button class="link inst__later" data-act="later">Later</button>
+    </div>`;
+  el.addEventListener('click', async (e) => {
+    const act = (e.target as HTMLElement).closest<HTMLElement>('[data-act]')?.dataset.act;
+    if (!act && e.target !== el) return;
+    if (act === 'install' && installEvt) {
+      installEvt.prompt();
+      const { outcome } = await installEvt.userChoice.catch(() => ({ outcome: 'dismissed' }));
+      installEvt = null;
+      if (outcome !== 'accepted') { try { localStorage.setItem('sodello_install_later', String(Date.now())); } catch {} }
+    } else if (act === 'later' || e.target === el) {
+      try { localStorage.setItem('sodello_install_later', String(Date.now())); } catch {}
+    }
+    el.remove();
+  });
+  document.body.append(el);
+}
+
 /* ── Boot ──────────────────────────────────────────────────────────── */
 // One tap first, so the browser allows the mic and audio playback.
 app.innerHTML = `<main class="login"><div class="brand"><span class="brand__dot"></span>sodello</div>
@@ -446,3 +493,4 @@ app.innerHTML = `<main class="login"><div class="brand"><span class="brand__dot"
 $('#go').onclick = async () => join(await channelKey());
 // Opened from an alert, or as the installed app: go straight in.
 if (standalone || new URLSearchParams(location.search).has('join')) channelKey().then(join);
+setTimeout(showInstall, 600);   // iPhone: instructions; Chrome/Edge: shown when the browser says it can install
