@@ -16,45 +16,50 @@ type Copy = {
   cta: { label: string; href: string };
   alt?: { label: string; href: string };
 };
-// does: a few plain words shown in the strip next to the logo.
-type Sponsor = { id: string; name: string; tier: string; does: string; logo?: string; copy: (a: Audience) => Copy };
+// does: a few plain words shown in the strip next to the logo (can differ by audience).
+type Sponsor = { id: string; name: string; tier: string; does: string | ((a: Audience) => string); logo?: string; copy: (a: Audience) => Copy };
+const doesFor = (s: Sponsor, a: Audience) => (typeof s.does === 'function' ? s.does(a) : s.does);
+
+// Fulminare's plans in AED (their USD prices at the fixed 3.6725 rate):
+// Lumen $8 = AED 29/mo · Vivace $28 = AED 103/mo · Maximus $48 = AED 176/mo.
 
 const WHATSAPP = 'https://wa.me/16696006924?text=Hi%20Fulminare';
 
 const SPONSORS: Sponsor[] = [
   {
-    id: 'fulminare', name: 'Fulminare', tier: 'Official AI partner', does: 'AI that does the work for you', logo: '/sponsors/fulminare.png',
+    id: 'fulminare', name: 'Fulminare', tier: 'Official AI partner', logo: '/sponsors/fulminare.png',
+    does: (a) => (a === 'chair' ? 'AED 88 of free AI for chairs · tap to claim' : 'AED 29 of free AI, on us · tap to claim'),
     copy: (a) => {
       const alt = { label: 'Text “Hi Fulminare” on WhatsApp', href: WHATSAPP };
       if (a === 'chair') return {
-        title: 'You have a lot to do this weekend. Here’s some help.',
+        title: 'AED 88 of free AI, on us.',
         body: [
-          'Fulminare doesn’t just answer questions, it does the job. Each chat gets its own cloud computer, so it can put together background guides, score sheets, crisis updates and slides, look things up, and keep your calendar in order.',
+          'You have a lot to do this weekend, so here’s some help. Fulminare doesn’t just answer questions, it does the job. Each chat gets its own cloud computer, so it can put together background guides, score sheets, crisis updates and slides, look things up, and keep your calendar in order.',
           'You can also text it on WhatsApp mid-session.',
         ],
-        perks: ['Three months of Lumen free for every chair', 'Chair award winners get Maximus, the top plan'],
+        perks: ['Three free months of Lumen for every chair, worth AED 88', 'Chair award winners get Maximus, the top plan, worth AED 176 a month'],
         code: 'SODEB26',
-        cta: { label: 'Claim three free months', href: 'https://fulmina.re/app/billing?code=SODEB26' }, alt,
+        cta: { label: 'Claim your AED 88 free', href: 'https://fulmina.re/app/billing?code=SODEB26' }, alt,
       };
       if (a === 'admin') return {
-        title: 'It does the work instead of talking about it.',
+        title: 'AED 29 of free AI, on us.',
         body: [
-          'Every chat runs on its own cloud computer, so Fulminare can draft emails, sort spreadsheets, make docs and decks, or manage your calendar, which really helps when you’re juggling a hundred things over conference weekend.',
+          'It does the work instead of talking about it. Every chat runs on its own cloud computer, so Fulminare can draft emails, sort spreadsheets, make docs and decks, or manage your calendar, which really helps when you’re juggling a hundred things over conference weekend.',
           'You can even run it from WhatsApp between sessions.',
         ],
-        perks: ['A month of Lumen free, for the first 320 across delegates and admins', 'Admin award winners get Vivace, the bigger plan'],
+        perks: ['A free month of Lumen, worth AED 29, for the first 320 across delegates and admins', 'Admin award winners get Vivace, worth AED 103 a month'],
         code: 'SOD',
-        cta: { label: 'Claim your free month', href: 'https://fulmina.re/app/billing?code=SOD' }, alt,
+        cta: { label: 'Claim your AED 29 free', href: 'https://fulmina.re/app/billing?code=SOD' }, alt,
       };
       return {
-        title: 'It isn’t another chatbot.',
+        title: 'AED 29 of free AI, on us.',
         body: [
-          'ChatGPT and Gemini tell you how to do something; Fulminare actually does it. Every chat gets its own computer in the cloud, so it can research your country’s stance, write your position paper, make your slides, or build you a Minecraft skin while you’re at it.',
+          'It isn’t another chatbot. ChatGPT and Gemini tell you how to do something; Fulminare actually does it. Every chat gets its own computer in the cloud, so it can research your country’s stance, write your position paper, make your slides, or build you a Minecraft skin while you’re at it.',
           'There’s a Study mode that turns your notes into podcasts, quizzes and flashcards. And you can just text it on WhatsApp.',
         ],
-        perks: ['A month of Lumen free for the first 320 delegates', 'Award winners get Vivace, the bigger plan'],
+        perks: ['A free month of Lumen, worth AED 29, for the first 320 delegates', 'Award winners get Vivace, worth AED 103 a month'],
         code: 'SOD',
-        cta: { label: 'Claim your free month', href: 'https://fulmina.re/app/billing?code=SOD' }, alt,
+        cta: { label: 'Claim your AED 29 free', href: 'https://fulmina.re/app/billing?code=SOD' }, alt,
       };
     },
   },
@@ -102,13 +107,13 @@ export default function SponsorStrip({ audience }: { audience: Audience }) {
       <style>{CSS}</style>
       <button className="sp-strip" type="button" onClick={() => setOpen(s)}
         onMouseEnter={() => (paused.current = true)} onMouseLeave={() => (paused.current = false)}
-        aria-label={`Sponsored by ${s.name}: ${s.does}. Open details.`}>
+        aria-label={`Sponsored by ${s.name}: ${doesFor(s, audience)}. Open details.`}>
         <span className="sp-label">Sponsored by</span>
         <span className="sp-slot" aria-live="polite">
           <span className="sp-item" key={s.id}>
             <span className="sp-chip">{s.logo ? <img className={`sp-logo sp-logo--${s.id}`} src={s.logo} alt={s.name} /> : <b>{s.name}</b>}</span>
             <span className="sp-sep" aria-hidden="true">·</span>
-            <span className="sp-line">{s.does}</span>
+            <span className="sp-line">{doesFor(s, audience)}</span>
             <span className="sp-arrow" aria-hidden="true">→</span>
           </span>
         </span>
